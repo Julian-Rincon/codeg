@@ -3631,9 +3631,27 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             //     to the `api-request` family. The parser skips it like the
             //     others (pinned in `parsers::claude`). Its other changes that
             //     reach an SDK host are fixes on paths codeg already takes.
+            //
+            // 0.109.1 (2026-11-21) and 0.110.0 (2026-11-23) move the Claude SDK
+            // 0.3.328 → 0.3.330 and the ACP SDK to 2.9.1; `engines.node` stays
+            // ">=22". What reaches codeg (an AIR client on ACP v1):
+            //   * #1674: an MCP tool call's `title` is now `server: tool`
+            //     (`codeg-mcp: delegate_to_agent`); the raw `mcp__…` name stays
+            //     in `_meta.claudeCode.toolName`. `normalizeToolName` and
+            //     `is_codeg_mcp_tool` already resolve the `server: tool` shape
+            //     to the same tools (checked for every codeg-mcp tool).
+            //   * #1692: each `model` option entry carries its model's effort
+            //     levels at `_meta.jetbrains.air.reasoningEfforts`
+            //     (`{values, recommended}`). Additive; codeg reads the effort
+            //     option as before and ignores the key.
+            //   * #1678: an unusable stored subscription reports
+            //     `unauthenticated` in `auth/status`; codeg does not read it.
+            //   * #1672, #1677, #1685, #1686, #1688 serve the Agent picker and
+            //     native subagent sessions, which codeg does not declare; #1679
+            //     and #1691 are fixes on resume/provider paths codeg takes.
             distribution: AgentDistribution::Npx {
-                version: "0.109.0",
-                package: "@agentclientprotocol/claude-agent-acp@0.109.0",
+                version: "0.110.0",
+                package: "@agentclientprotocol/claude-agent-acp@0.110.0",
                 cmd: "claude-agent-acp",
                 args: &[],
                 env: &[],
@@ -9705,8 +9723,8 @@ mod tests {
     fn registry_pins_current_acp_agent_versions() {
         assert_npx_version(
             AgentType::ClaudeCode,
-            "0.109.0",
-            "@agentclientprotocol/claude-agent-acp@0.109.0",
+            "0.110.0",
+            "@agentclientprotocol/claude-agent-acp@0.110.0",
             Some("22.0.0"),
         );
         assert_npx_version(
