@@ -455,6 +455,7 @@ mod tests {
                 details: details.map(str::to_string),
                 actions: vec![],
                 resolved: false,
+                echoed_in_reply: false,
             },
         }
     }

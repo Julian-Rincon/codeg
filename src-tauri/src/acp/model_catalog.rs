@@ -243,6 +243,7 @@ mod tests {
                         value: value.to_string(),
                         name: name.to_string(),
                         description: None,
+                        reasoning_efforts: None,
                     })
                     .collect(),
                 groups: Vec::new(),

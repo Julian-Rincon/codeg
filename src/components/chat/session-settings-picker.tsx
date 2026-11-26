@@ -611,6 +611,8 @@ function ListSetting({
           currentValue={setting.currentValue}
           recommendedValue={setting.recommendedValue}
           recommendedLabel={t("recommendedBadge")}
+          asides={setting.effortRanges}
+          asideTitle={(range) => t("effortRange", { range })}
           onSelect={commit}
           searchPlaceholder={
             setting.isModel ? t("searchModel") : t("searchOptions")
@@ -701,6 +703,7 @@ function PlainList({
             const fullName = row.plugin
               ? `${row.plugin}:${option.name}`
               : option.name
+            const effortRange = setting.effortRanges?.get(option.value) ?? null
             return (
               <button
                 key={row.key}
@@ -758,6 +761,14 @@ function PlainList({
                       >
                         {recommendedLabel}
                       </Badge>
+                    ) : null}
+                    {effortRange ? (
+                      <span
+                        className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
+                        title={t("effortRange", { range: effortRange })}
+                      >
+                        {effortRange}
+                      </span>
                     ) : null}
                   </span>
                   {option.description ? (
