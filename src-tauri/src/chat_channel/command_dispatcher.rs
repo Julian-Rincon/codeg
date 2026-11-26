@@ -474,6 +474,13 @@ async fn dispatch_command(
                 let guard = bridge.lock().await;
                 guard.find_by_sender(channel_id, sender_id).is_some()
             };
+            // A session whose persisted route was cleared from outside (NEXUS
+            // judge / daily cut) is dropped so the text starts a fresh one.
+            let has_session = has_session
+                && !session_commands::drop_stale_sender_session(
+                    db, conn_mgr, bridge, channel_id, sender_id, target,
+                )
+                .await;
             if has_session {
                 return DispatchResponse::current(
                     session_commands::handle_followup(session_commands::FollowupRequest {
