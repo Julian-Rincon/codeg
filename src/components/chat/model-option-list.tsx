@@ -36,6 +36,10 @@ interface ModelOptionListProps {
   /** Localized chip text for that row (like the search/empty labels below, the
    *  translation is the caller's). */
   recommendedLabel?: string
+  /** A short fact per option, by value, set at the end of its row (a model's
+   *  reasoning-effort range); `asideTitle` turns one into its tooltip. */
+  asides?: ReadonlyMap<string, string> | null
+  asideTitle?: (aside: string) => string
   onSelect: (value: string) => void
   searchPlaceholder: string
   searchAriaLabel: string
@@ -95,6 +99,8 @@ export function ModelOptionList({
   currentValue,
   recommendedValue = null,
   recommendedLabel,
+  asides = null,
+  asideTitle,
   onSelect,
   searchPlaceholder,
   searchAriaLabel,
@@ -347,6 +353,7 @@ export function ModelOptionList({
                             row.option.name
                           )
                         : null
+                    const aside = asides?.get(row.option.value) ?? null
                     return (
                       <button
                         key={row.key}
@@ -403,6 +410,10 @@ export function ModelOptionList({
                                   locale
                                 )
                               : null
+                          }
+                          aside={aside}
+                          asideTitle={
+                            aside && asideTitle ? asideTitle(aside) : null
                           }
                         />
                       </button>
