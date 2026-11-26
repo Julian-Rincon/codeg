@@ -278,6 +278,61 @@ pub fn without_claude(pool: &mut RoutingPool) {
 /// work stops spending the paid models.
 const PACE_MARGIN_PCT: f64 = 10.0;
 
+/// Claude's 5-hour window above this makes normal work stop spending it.
+const FIVE_HOUR_TIGHT_PCT: f64 = 80.0;
+
+/// Effort ceiling for a Claude pick, so the router never burns the quota on
+/// an absurd combination (Opus at xhigh/max). Opus is strong enough at high;
+/// the lighter families may reach xhigh. When the quota is tight (`tight`:
+/// the profile was paced down) every ceiling drops one level. Other agents
+/// are free models and keep their effort.
+pub fn claude_effort_cap(family: &str, tight: bool) -> Effort {
+    let base = if family.to_ascii_lowercase().contains("opus") {
+        Effort::High
+    } else {
+        Effort::Xhigh
+    };
+    if tight {
+        match base {
+            Effort::Xhigh => Effort::High,
+            _ => Effort::Medium,
+        }
+    } else {
+        base
+    }
+}
+
+/// Applies [`claude_effort_cap`] to a routed plan (and its log info).
+pub fn clamp_claude_effort(plan: &mut RoutePlan, tight: bool) {
+    if plan.agent_type != AgentType::ClaudeCode {
+        return;
+    }
+    let family = plan
+        .info
+        .as_ref()
+        .map(|i| i.family.clone())
+        .or_else(|| plan.model.clone())
+        .unwrap_or_default();
+    let cap = claude_effort_cap(&family, tight);
+    let Some(current) = plan.effort.as_deref().and_then(Effort::parse) else {
+        return;
+    };
+    if current <= cap {
+        return;
+    }
+    plan.effort = Some(cap.as_str().to_string());
+    if let Some(info) = plan.info.as_mut() {
+        info.effort = cap.as_str().to_string();
+        info.reason = format!(
+            "{} — effort capped {}→{} for {}",
+            info.reason,
+            current.as_str(),
+            cap.as_str(),
+            family
+        );
+    }
+}
+
 /// Percent of Claude's 7-day window already elapsed at `now`, from its reset
 /// instant. `None` when the reset is unknown or out of range.
 pub fn week_elapsed_pct(resets_at: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<f64> {
@@ -312,6 +367,13 @@ pub fn paced_profile(
             Some("low priority: routing with equilibrado weights".to_string()),
         ),
         router::Priority::Normal => match (claude, week_elapsed) {
+            (Some((five_hour, _)), _) if five_hour >= FIVE_HOUR_TIGHT_PCT => (
+                Profile::Equilibrado,
+                Some(format!(
+                    "Claude 5h window at {five_hour:.0}%: routing with equilibrado weights \
+                     (priority high overrides)"
+                )),
+            ),
             (Some((_, week)), Some(elapsed)) if week > elapsed + PACE_MARGIN_PCT => (
                 Profile::Equilibrado,
                 Some(format!(
@@ -782,10 +844,17 @@ impl DbRouting {
             .as_ref()
             .and_then(|u| week_elapsed_pct(u.seven_day.resets_at.as_deref(), chrono::Utc::now()));
         let claude = claude.map(|u| (u.five_hour.percent, u.seven_day.percent));
-        let (profile, note) =
-            paced_profile(profile, args.priority.unwrap_or_default(), claude, elapsed);
+        let priority = args.priority.unwrap_or_default();
+        // Low priority never spends the paid quota (unless nothing else can
+        // take the work): equilibrado weights alone still let Claude win.
+        if matches!(priority, router::Priority::Low) {
+            without_claude(&mut pool);
+        }
+        let (profile, note) = paced_profile(profile, priority, claude, elapsed);
+        let tight = note.is_some();
         let mut rng = || rand::random::<f64>();
         let mut plan = plan_with(args, &pool, &stats, profile, &mut rng)?;
+        clamp_claude_effort(&mut plan, tight);
         if let (Some(note), Some(info)) = (note, plan.info.as_mut()) {
             info.reason = format!("{} — {}", info.reason, note);
         }
@@ -1352,5 +1421,70 @@ mod tests {
         let plan = fallback_plan(&a, Profile::Calidad, &["claude_code".to_string()], "x");
         assert_eq!(plan.agent_type, AgentType::OpenCode);
     }
-}
 
+    fn claude_plan(family: &str, effort: &str) -> RoutePlan {
+        RoutePlan {
+            agent_type: AgentType::ClaudeCode,
+            model: Some(format!("claude-{family}")),
+            effort: Some(effort.to_string()),
+            info: Some(RouteInfo {
+                agent_type: "claude_code".to_string(),
+                model: format!("claude-{family}"),
+                family: family.to_string(),
+                effort: effort.to_string(),
+                profile: "calidad".to_string(),
+                task_kind: "plan".to_string(),
+                difficulty: "hard".to_string(),
+                reason: "test".to_string(),
+                auto: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn opus_never_runs_above_high_and_drops_when_quota_is_tight() {
+        assert_eq!(claude_effort_cap("opus", false), Effort::High);
+        assert_eq!(claude_effort_cap("opus", true), Effort::Medium);
+        assert_eq!(claude_effort_cap("sonnet", false), Effort::Xhigh);
+        assert_eq!(claude_effort_cap("sonnet", true), Effort::High);
+
+        let mut plan = claude_plan("opus", "xhigh");
+        clamp_claude_effort(&mut plan, false);
+        assert_eq!(plan.effort.as_deref(), Some("high"));
+        let info = plan.info.unwrap();
+        assert_eq!(info.effort, "high");
+        assert!(info.reason.contains("effort capped xhigh→high"));
+
+        let mut plan = claude_plan("sonnet", "medium");
+        clamp_claude_effort(&mut plan, true);
+        assert_eq!(plan.effort.as_deref(), Some("medium"), "below the cap stays");
+    }
+
+    #[test]
+    fn free_agents_keep_their_effort() {
+        let mut plan = claude_plan("mimo", "xhigh");
+        plan.agent_type = AgentType::OpenCode;
+        clamp_claude_effort(&mut plan, true);
+        assert_eq!(plan.effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn normal_priority_paces_on_the_five_hour_window_too() {
+        let (p, note) = paced_profile(
+            Profile::Calidad,
+            router::Priority::Normal,
+            Some((85.0, 10.0)),
+            Some(50.0),
+        );
+        assert_eq!(p, Profile::Equilibrado);
+        assert!(note.unwrap().contains("5h"));
+        let (p, note) = paced_profile(
+            Profile::Calidad,
+            router::Priority::Normal,
+            Some((40.0, 10.0)),
+            Some(50.0),
+        );
+        assert_eq!(p, Profile::Calidad);
+        assert!(note.is_none());
+    }
+}
