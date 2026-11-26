@@ -1404,6 +1404,53 @@ pub(crate) async fn general_chat_has_conversation(
         .is_some()
 }
 
+/// Drop a direct-chat bridge session whose persisted route was cleared.
+///
+/// NEXUS (juez.py `soltar`, canal.py daily cut) clears
+/// `chat_channel_sender_context` straight in the database. The in-memory
+/// bridge still finds a session for the sender, so plain text went to
+/// `handle_followup`, which saw no route and answered "No active session. Use
+/// /task…", and `/endchat` found no route either: the chat stayed stuck until
+/// Phantom restarted. Returns true when such a session was dropped (and its
+/// connection cancelled), so the caller can start a fresh one.
+pub(crate) async fn drop_stale_sender_session(
+    db: &DatabaseConnection,
+    conn_mgr: &ConnectionManager,
+    bridge: &Arc<Mutex<SessionBridge>>,
+    channel_id: i32,
+    sender_id: &str,
+    target: &ChannelMessageTarget,
+) -> bool {
+    if target.is_telegram_forum_topic() {
+        return false;
+    }
+    let Ok(ctx) = sender_context_service::get_or_create(db, channel_id, sender_id).await else {
+        return false;
+    };
+    if ctx.current_connection_id.is_some() || ctx.current_conversation_id.is_some() {
+        return false;
+    }
+    let stale = {
+        let mut guard = bridge.lock().await;
+        let Some(connection_id) = guard
+            .find_by_sender(channel_id, sender_id)
+            .filter(|s| !s.target.is_telegram_forum_topic())
+            .map(|s| s.connection_id.clone())
+        else {
+            return false;
+        };
+        guard.remove(&connection_id);
+        connection_id
+    };
+    tracing::warn!(
+        channel_id,
+        connection = %stale,
+        "[ChatChannel] dropped a bridge session the sender context no longer routes to"
+    );
+    let _ = conn_mgr.cancel(db, &stale).await;
+    true
+}
+
 /// Respawn the agent on a general-chat sender's persisted conversation and
 /// send `req.text` into it — the direct-chat twin of
 /// [`resume_topic_binding_and_send_followup`].
@@ -1771,8 +1818,11 @@ pub async fn handle_endchat(
             let _ = thread_binding_service::clear_connection(db, binding_id).await;
         }
     }
+    // A bridge session left behind after its route was cleared from outside.
+    let dropped_stale = session_ref.is_none()
+        && drop_stale_sender_session(db, conn_mgr, bridge, channel_id, sender_id, target).await;
     let _ = sender_context_service::clear_session(db, channel_id, sender_id).await;
-    let body = if session_ref.is_some() || had_conversation {
+    let body = if session_ref.is_some() || had_conversation || dropped_stale {
         endchat_done(lang)
     } else {
         endchat_nothing(lang)
@@ -3469,5 +3519,109 @@ mod tests {
         assert_eq!(answered_option(&mut rx), None);
         assert_eq!(pending_request_id(&bridge).await.as_deref(), Some("req-1"));
         assert_eq!(reply.body, i18n::no_reject_once_option(Lang::En));
+    }
+
+    fn stale_session(channel_id: i32, target: &ChannelMessageTarget, conn: &str) -> ActiveSession {
+        ActiveSession {
+            channel_id,
+            sender_id: "sender-1".to_string(),
+            target: target.clone(),
+            conversation_id: 1,
+            connection_id: conn.to_string(),
+            agent_type: AgentType::OpenCode,
+            content_buffer: String::new(),
+            tool_calls: Vec::new(),
+            tool_call_inputs: std::collections::HashMap::new(),
+            delegation_rendered: std::collections::HashSet::new(),
+            last_flushed: Instant::now(),
+            pending_prompt: None,
+            permission_pending: None,
+            pending_voice_reply_lang: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_bridge_session_is_dropped_when_sender_context_was_cleared() {
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_chat_channel(&db).await;
+        let target = ChannelMessageTarget::telegram_general(channel_id, "-100123");
+        let bridge = Arc::new(Mutex::new(SessionBridge::new()));
+        bridge
+            .lock()
+            .await
+            .register("conn-stale".to_string(), stale_session(channel_id, &target, "conn-stale"));
+        let conn_mgr = ConnectionManager::new();
+
+        let dropped = drop_stale_sender_session(
+            &db.conn, &conn_mgr, &bridge, channel_id, "sender-1", &target,
+        )
+        .await;
+
+        assert!(dropped);
+        assert!(bridge.lock().await.find_by_sender(channel_id, "sender-1").is_none());
+        let again = drop_stale_sender_session(
+            &db.conn, &conn_mgr, &bridge, channel_id, "sender-1", &target,
+        )
+        .await;
+        assert!(!again);
+    }
+
+    #[tokio::test]
+    async fn live_sender_session_is_kept() {
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_chat_channel(&db).await;
+        let target = ChannelMessageTarget::telegram_general(channel_id, "-100123");
+        sender_context_service::update_session(
+            &db.conn,
+            channel_id,
+            "sender-1",
+            None,
+            Some("conn-live".to_string()),
+        )
+        .await
+        .expect("sender context");
+        let bridge = Arc::new(Mutex::new(SessionBridge::new()));
+        bridge
+            .lock()
+            .await
+            .register("conn-live".to_string(), stale_session(channel_id, &target, "conn-live"));
+
+        let dropped = drop_stale_sender_session(
+            &db.conn,
+            &ConnectionManager::new(),
+            &bridge,
+            channel_id,
+            "sender-1",
+            &target,
+        )
+        .await;
+
+        assert!(!dropped);
+        assert!(bridge.lock().await.find_by_sender(channel_id, "sender-1").is_some());
+    }
+
+    #[tokio::test]
+    async fn forum_topic_sessions_are_never_dropped_as_stale() {
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_chat_channel(&db).await;
+        let target = ChannelMessageTarget::telegram_forum_topic(channel_id, "-100123", "2");
+        let bridge = Arc::new(Mutex::new(SessionBridge::new()));
+        bridge
+            .lock()
+            .await
+            .register("conn-topic".to_string(), stale_session(channel_id, &target, "conn-topic"));
+
+        let dropped = drop_stale_sender_session(
+            &db.conn,
+            &ConnectionManager::new(),
+            &bridge,
+            channel_id,
+            "sender-1",
+            &target,
+        )
+        .await;
+
+        assert!(!dropped);
+        assert!(bridge.lock().await.find_by_sender(channel_id, "sender-1").is_some());
     }
 }
