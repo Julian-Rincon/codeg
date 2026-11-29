@@ -87,6 +87,8 @@ pub mod phantom_handoff;
 pub mod nexus_panel;
 pub mod phantom_memory;
 pub mod phantom_successor;
+/// The personal agent's page (both runtimes).
+pub mod personal_agent;
 #[cfg(feature = "tauri-runtime")]
 pub mod notification;
 pub mod pet;
