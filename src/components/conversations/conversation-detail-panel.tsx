@@ -54,11 +54,6 @@ import { useTaskContext } from "@/contexts/task-context"
 import { cn, copyTextToClipboard, randomUUID } from "@/lib/utils"
 import { buildQuotedMarkdown } from "@/lib/message-quote"
 import {
-  ASK_SELECTION_PARKED_EVENT,
-  consumeAskSelectionPrompts,
-  type AskSelectionParkedDetail,
-} from "@/lib/ask-selection-handoff"
-import {
   usePhantomRewindDraftInbox,
   usePhantomRewindHost,
 } from "@/components/phantom/use-phantom-rewind"
@@ -2311,48 +2306,6 @@ const ConversationTabView = memo(function ConversationTabView({
       workingDirForConnection,
     ]
   )
-
-  // Receiving end of the hand-off above, for asks aimed at THIS tab. Draining on
-  // mount covers a brand-new draft tab; the event covers the case where the
-  // target draft tab was already open (each split group keeps one, and inactive
-  // tabs stay mounted). The prompt goes into the message queue rather than
-  // straight out: a just-opened draft is still connecting, and the queue is
-  // exactly the "send as soon as the agent is live" path — with the question
-  // visible above the composer, and recoverable by hand, if it never connects.
-  //
-  // `selectedAgent` and `folderId` are BOTH the match key and the dependencies:
-  // a prompt aimed at a reused draft stays parked until that draft's pending
-  // retarget lands, and the identity change is exactly what re-runs this and
-  // releases it. Without that, a still-connected draft on the previous
-  // folder/agent would drain and auto-flush the question to the wrong agent —
-  // its own readiness checks can't see the difference, because in that window
-  // the tab is self-consistently the OLD one.
-  useEffect(() => {
-    const drain = () => {
-      const prompts = consumeAskSelectionPrompts(tabId, {
-        agentType: selectedAgent,
-        folderId,
-      })
-      for (const text of prompts) {
-        // `adoptSendTimeMode`: this tab has no modes yet (it is still
-        // connecting), so the flush stamps the resolved one when it sends.
-        mqEnqueue(
-          { blocks: [{ type: "text", text }], displayText: text },
-          null,
-          { adoptSendTimeMode: true }
-        )
-      }
-    }
-    drain()
-    const onParked = (event: Event) => {
-      const detail = (event as CustomEvent<AskSelectionParkedDetail>).detail
-      if (detail?.tabId !== tabId) return
-      drain()
-    }
-    window.addEventListener(ASK_SELECTION_PARKED_EVENT, onParked)
-    return () =>
-      window.removeEventListener(ASK_SELECTION_PARKED_EVENT, onParked)
-  }, [folderId, mqEnqueue, selectedAgent, tabId])
 
   // Phantom "Rebobinar aquí": the conversation half of a rewind (fork before
   // the message / fresh conversation) plus the inbox that receives its text.
