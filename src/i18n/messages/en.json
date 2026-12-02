@@ -1129,6 +1129,26 @@
     "antigravity": {
       "configDescription": "Antigravity CLI manages the sign-in. codeg launches `agy acp` directly; this choice only decides how it authenticates: the Google methods reuse the CLI's cached login (use the browser-free sign-in below when the machine has no browser), and the API-key methods read the credential entered here. Model and session mode are not here: Antigravity reports them over ACP, so the composer's own selectors own them per session.",
       "methodLabel": "Authentication method",
+      "sourceLabel": "Model source",
+      "sourceGoogle": "Google sign-in or Google API key",
+      "providerHint": "Sessions send the model list and every turn to this provider's endpoint, with its key as a Bearer token. The Google authentication settings are kept and apply again when you switch back.",
+      "geminiFormatHint": "In the Gemini format Antigravity sends a Vertex-style \"labels\" object and its key as a Bearer token; most Gemini-compatible gateways reject that. Use OpenAI Chat Completions unless the gateway is built for Antigravity.",
+      "levels": {
+        "title": "Reasoning levels",
+        "description": "Antigravity offers a reasoning level only for models listed as level variants, and gateways list bare model ids. Tick the levels each model takes: once any model has one, sessions use this list in place of the gateway's.",
+        "models": "Models",
+        "empty": "No models yet. Fetch the provider's models or add one.",
+        "defaultLevel": "Default",
+        "defaultLevelOf": "Default reasoning level for {id}",
+        "unverified": "Antigravity may send this model as \"{id}-high\" rather than as {id} with the level, which the gateway may reject.",
+        "names": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High",
+          "xhigh": "Extra",
+          "max": "Max"
+        }
+      },
       "methods": {
         "oauth-personal": "Sign in with Google",
         "oauth-business": "Gemini Enterprise",
@@ -1228,7 +1248,8 @@
       "baseUrlHint": "Leave empty for the official endpoint. A custom one must serve DeepSeek's Anthropic-compatible Messages API.",
       "baseUrlInvalid": "Enter a full http(s) URL with no query string, for example https://api.deepseek.com/anthropic",
       "apiKeyLabel": "API key",
-      "apiKeyHint": "Passed as DEEPSEEK_API_KEY. A key saved by deepseek-acp --setup takes precedence; to change it, sign in again there."
+      "apiKeyHint": "Passed as DEEPSEEK_API_KEY. A key saved by deepseek-acp --setup takes precedence; to change it, sign in again there.",
+      "sourceLabel": "Connection"
     },
     "codex": {
       "configDescription": "Quick setup for API URL, API key and model, synced with `auth.json` / `config.toml`.",
@@ -1608,9 +1629,9 @@
     "authModeCustomEndpointHint": "Manually configure API URL and API Key for a custom endpoint.",
     "authModeModelProvider": "Model Provider",
     "modelProvider": "Model Provider",
-    "modelProviderHint": "Use API URL, API Key, and model from a configured model provider.",
+    "modelProviderHint": "Use the endpoint and API key of a configured model provider. The models are set here.",
     "selectModelProvider": "Select Model Provider",
-    "noModelProviderAvailable": "No model provider configured for this agent. Go to Model Provider Settings to add one.",
+    "noModelProviderAvailable": "No model provider serves a message format this agent speaks. Add one in Model Providers.",
     "claude": {
       "authMode": "Auth Mode",
       "officialSubscription": "Official Subscription",
@@ -2572,7 +2593,12 @@
       "search": "Search",
       "openSettings": "Open Settings",
       "backToConversations": "Back to Conversations",
-      "withShortcut": "{label} ({shortcut})"
+      "withShortcut": "{label} ({shortcut})",
+      "openConversations": "Open conversations",
+      "openFiles": "Open files",
+      "noOpenConversations": "No open conversations",
+      "noOpenFiles": "No open files",
+      "closeTab": "Close tab"
     },
     "statusBar": {
       "connection": {
@@ -4931,42 +4957,18 @@
   },
   "ModelProviderSettings": {
     "sectionTitle": "Model Providers",
-    "sectionDescription": "Manage API provider credentials for agents.",
+    "sectionDescription": "Add each API provider once, with the endpoint of every message format it serves. Any agent that speaks one of those formats can use it.",
     "filterAll": "All",
-    "providerListTitle": "Configured Providers",
     "addProvider": "Add Provider",
     "editProvider": "Edit Provider",
     "noProviders": "No model providers configured yet.",
     "providerName": "Name",
     "providerNamePlaceholder": "e.g. OpenAI, Anthropic",
-    "apiUrl": "API URL",
-    "apiUrlPlaceholder": "https://api.openai.com/v1",
     "apiKey": "API Key",
     "apiKeyPlaceholder": "sk-...",
-    "apiKeyKeepCurrent": "Leave blank to keep current",
-    "agentTypes": "Agent Types",
-    "agentTypesRequired": "At least one agent type is required.",
-    "agentType": "Agent Type",
-    "agentTypeRequired": "Agent type is required.",
-    "agentTypeImmutableHint": "Agent type cannot be changed after creation.",
-    "model": "Model",
-    "modelPlaceholderCodex": "gpt-6.2-sol / gpt-6.2-astra",
-    "modelPlaceholderGemini": "gemini-3-pro-preview",
-    "claudeMainModel": "Main Model",
-    "claudeReasoningModel": "Reasoning Model (thinking)",
-    "claudeHaikuDefaultModel": "Default Haiku Model",
-    "claudeSonnetDefaultModel": "Default Sonnet Model",
-    "claudeOpusDefaultModel": "Default Opus Model",
-    "claudeFableDefaultModel": "Default Fable Model",
-    "claudeCustomModelOption": "Custom Model ID",
-    "claudeCustomModelOptionName": "Custom Model Name",
-    "claudeCustomModelOptionDescription": "Custom Model Description",
-    "claudeCustomModelOptionHint": "Adds a single custom entry to Claude's model picker (e.g. a model behind a custom gateway/proxy). Name and description are optional display overrides.",
     "nameRequired": "Provider name is required.",
-    "apiUrlRequired": "API URL is required.",
     "apiKeyRequired": "API Key is required.",
     "loadFailed": "Failed to load providers.",
-    "saveFailed": "Failed to save changes.",
     "createSuccess": "Provider created.",
     "editSuccess": "Provider updated.",
     "deleteSuccess": "Provider deleted.",
@@ -4977,7 +4979,43 @@
     "delete": "Delete",
     "create": "Create",
     "save": "Save",
-    "affectedRunningSessions": "{count, plural, one {# running session needs to reconnect to apply the change} other {# running sessions need to reconnect to apply the change}}"
+    "affectedRunningSessions": "{count, plural, one {# running session needs to reconnect to apply the change} other {# running sessions need to reconnect to apply the change}}",
+    "preset": "Template",
+    "presetCustom": "Custom",
+    "presetWithRegion": "{name} ({region})",
+    "presetRegion": {
+      "cn": "China",
+      "global": "Global"
+    },
+    "getApiKey": "Get API key",
+    "showApiKey": "Show API key",
+    "hideApiKey": "Hide API key",
+    "endpoints": "API endpoints",
+    "endpointsHint": "One base URL per message format the provider serves. Agents are matched to a provider by these formats.",
+    "addEndpoint": "Add endpoint",
+    "removeEndpoint": "Remove endpoint",
+    "protocol": "Message format",
+    "baseUrl": "Base URL",
+    "protocols": {
+      "anthropic_messages": "Anthropic Messages",
+      "openai_chat": "OpenAI Chat Completions",
+      "openai_responses": "OpenAI Responses",
+      "gemini": "Gemini"
+    },
+    "protocolUrlPlaceholder": {
+      "anthropic_messages": "https://api.anthropic.com",
+      "openai_chat": "https://api.openai.com/v1",
+      "openai_responses": "https://api.openai.com/v1",
+      "gemini": "https://generativelanguage.googleapis.com"
+    },
+    "usableBy": "Usable by: {agents}",
+    "usableByNone": "No agent uses this format yet.",
+    "models": "Models",
+    "modelsHint": "The models this provider serves, offered as suggestions on each agent's settings page.",
+    "endpointRequired": "At least one endpoint with a base URL is required.",
+    "endpointInUse": "After this change {agents} would have no message format it can use on this provider. Bind it to another provider in its settings first.",
+    "filterByProtocol": "Filter by message format",
+    "usedBy": "Used by"
   },
   "SkillMatrix": {
     "loading": "Loading…",
@@ -6546,6 +6584,9 @@
     "followUpPlaceholderVerify": "Optional: anything it should look at closely?",
     "followUpPlaceholderRetry": "Optional: what should it do differently? e.g. run pnpm install first",
     "followUpPlaceholderRequeue": "Optional: why did you cancel it, and what should change this time?",
+    "requeueSessionLabel": "Session for the next run",
+    "requeueSessionContinue": "Continue the canceled session",
+    "requeueSessionFresh": "Start over in a new session",
     "actionArchive": "Archive",
     "actionUnarchive": "Unarchive",
     "actionDefer": "Handle later",
@@ -7024,7 +7065,8 @@
         "provider_not_found": "The bound model provider no longer exists.",
         "key_source_not_allowed": "A bound provider's list is fetched with the provider's own key.",
         "config_changed": "The Codex configuration changed while saving; try again.",
-        "database": "Couldn't read the settings: {message}"
+        "database": "Couldn't read the settings: {message}",
+        "provider_endpoint_missing": "The bound model provider has no OpenAI Responses endpoint."
       }
     }
   },
@@ -10371,6 +10413,7 @@
     },
     "timeline": {
       "loadOlder": "Load earlier",
+      "loadingOlder": "Loading earlier messages…",
       "empty": "Say hello, or ask it to take something on.",
       "newMessages": "New messages",
       "openTask": "Open on the board",
@@ -11840,14 +11883,19 @@
       },
       "delete": {
         "title": "Delete {name}?",
-        "description": "Its memory and conversation go with it. The primary assistant can't be deleted.",
+        "description": "Its memory and conversation go with it.",
+        "primaryDescription": "Its conversation goes with it. You can set up a primary assistant again afterwards.",
+        "workersFirst": "{count, plural, one {# work assistant is} other {# work assistants are}} still here. Delete {count, plural, one {it} other {them}} first, then the primary assistant can be deleted:",
+        "workersMore": "{count, plural, one {and # more…} other {and # more…}}",
         "running": "{count, plural, one {# piece of work it handed out is} other {# pieces of work it handed out are}} still running:",
+        "primaryRunning": "{count, plural, one {# piece of work it handed out is} other {# pieces of work it handed out are}} still running and will be stopped:",
         "handOver": "Hand them to the primary assistant to follow (recommended)",
         "stop": "Stop them",
         "messages": "{count, plural, one {# message to it has} other {# messages to it have}} not been answered: they go back to their senders.",
         "listJoiner": ", ",
         "dropWorkdir": "Also delete its working directory",
         "workdirCustom": "You picked this directory, so codeg leaves it alone.",
+        "primaryWorkdirKept": "Unticked, the directory stays (its memory and USER.md are in it) and a primary set up again picks it up.",
         "cancel": "Cancel",
         "confirm": "Delete",
         "plans": "{count, plural, one {Its plan stops} other {Its # plans stop}}: {titles}.",
@@ -12136,7 +12184,9 @@
         "title": "Drop this matter?",
         "description": "\"{summary}\" leaves your open matters.",
         "confirm": "Drop"
-      }
+      },
+      "listMore": "Show all ({count} more)",
+      "listLess": "Show less"
     },
     "due": {
       "tomorrow": "Tomorrow {time}",
@@ -13019,7 +13069,6 @@
         "loose": "Loose ends",
         "yesterday": "Your yesterday"
       },
-      "more": "…and {count} more",
       "bot": {
         "done": "finished {count} ({titles})",
         "idle": "finished nothing",

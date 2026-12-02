@@ -1129,6 +1129,26 @@
     "antigravity": {
       "configDescription": "A CLI do Antigravity gerencia o login por conta própria. O codeg inicia `agy acp` diretamente; esta escolha define apenas como ele se autentica: os métodos do Google reutilizam o login em cache da CLI (use o login sem navegador abaixo quando não houver navegador nesta máquina), e os métodos de chave de API leem a credencial informada aqui. Modelo e modo de sessão não ficam aqui: o Antigravity os informa via ACP, então os seletores do compositor gerenciam ambos por sessão.",
       "methodLabel": "Authentication method",
+      "sourceLabel": "Origem dos modelos",
+      "sourceGoogle": "Login do Google ou chave de API do Google",
+      "providerHint": "As sessões enviam a lista de modelos e cada turno ao endpoint deste provedor, com a chave dele como token Bearer. As configurações de autenticação do Google são mantidas e voltam a valer quando você alternar de volta.",
+      "geminiFormatHint": "No formato Gemini, o Antigravity envia um objeto \"labels\" no estilo Vertex e a chave como token Bearer; a maioria dos gateways compatíveis com Gemini rejeita isso. Use OpenAI Chat Completions, a menos que o gateway seja feito para o Antigravity.",
+      "levels": {
+        "title": "Níveis de raciocínio",
+        "description": "O Antigravity só oferece nível de raciocínio para modelos listados como variantes por nível, e os gateways listam IDs sem nível. Marque os níveis de cada modelo: assim que algum modelo tiver um, as sessões usam esta lista no lugar da do gateway.",
+        "models": "Modelos",
+        "empty": "Ainda não há modelos. Busque os modelos do provedor ou adicione um.",
+        "defaultLevel": "Padrão",
+        "defaultLevelOf": "Nível de raciocínio padrão de {id}",
+        "unverified": "O Antigravity pode enviar este modelo como \"{id}-high\" em vez de {id} com o nível, o que o gateway pode rejeitar.",
+        "names": {
+          "low": "Baixo",
+          "medium": "Médio",
+          "high": "Alto",
+          "xhigh": "Extra",
+          "max": "Máximo"
+        }
+      },
       "methods": {
         "oauth-personal": "Sign in with Google",
         "oauth-business": "Gemini Enterprise",
@@ -1228,7 +1248,8 @@
       "baseUrlHint": "Vazio para o endpoint oficial. Um próprio precisa oferecer a API Messages da DeepSeek compatível com Anthropic.",
       "baseUrlInvalid": "Informe uma URL http(s) completa e sem query string, por exemplo https://api.deepseek.com/anthropic",
       "apiKeyLabel": "Chave de API",
-      "apiKeyHint": "Enviada como DEEPSEEK_API_KEY. Uma chave salva via deepseek-acp --setup tem precedência; para trocá-la, entre de novo por ali."
+      "apiKeyHint": "Enviada como DEEPSEEK_API_KEY. Uma chave salva via deepseek-acp --setup tem precedência; para trocá-la, entre de novo por ali.",
+      "sourceLabel": "Conexão"
     },
     "codex": {
       "configDescription": "Configuração rápida da URL da API, chave e modelo, sincronizada com `auth.json` / `config.toml`.",
@@ -1608,9 +1629,9 @@
     "authModeCustomEndpointHint": "Configurar manualmente a URL da API e a chave API para um endpoint personalizado.",
     "authModeModelProvider": "Provedor de modelo",
     "modelProvider": "Provedor de modelo",
-    "modelProviderHint": "Usar URL da API, chave API e modelo de um provedor de modelo configurado.",
+    "modelProviderHint": "Usa o endpoint e a chave de API de um provedor de modelos configurado. Os modelos são definidos aqui.",
     "selectModelProvider": "Selecionar provedor de modelo",
-    "noModelProviderAvailable": "Nenhum provedor de modelo configurado para este agente. Vá para as configurações de provedores de modelo para adicionar um.",
+    "noModelProviderAvailable": "Nenhum provedor oferece um formato de mensagens usado por este agente. Adicione um em Provedores de modelos.",
     "claude": {
       "authMode": "Modo de autenticação",
       "officialSubscription": "Assinatura oficial",
@@ -2572,7 +2593,12 @@
       "search": "Buscar",
       "openSettings": "Abrir configurações",
       "backToConversations": "Voltar às conversas",
-      "withShortcut": "{label} (atalho: {shortcut})"
+      "withShortcut": "{label} (atalho: {shortcut})",
+      "openConversations": "Conversas abertas",
+      "openFiles": "Arquivos abertos",
+      "noOpenConversations": "Nenhuma conversa aberta",
+      "noOpenFiles": "Nenhum arquivo aberto",
+      "closeTab": "Fechar aba"
     },
     "statusBar": {
       "connection": {
@@ -4911,42 +4937,18 @@
   },
   "ModelProviderSettings": {
     "sectionTitle": "Provedores de Modelos",
-    "sectionDescription": "Gerenciar credenciais de provedores de API para agentes.",
+    "sectionDescription": "Adicione cada provedor de API uma única vez, com o endpoint de cada formato de mensagens que ele oferece. Qualquer agente que use um desses formatos pode usá-lo.",
     "filterAll": "Todos",
-    "providerListTitle": "Provedores Configurados",
     "addProvider": "Adicionar Provedor",
     "editProvider": "Editar Provedor",
     "noProviders": "Nenhum provedor de modelo configurado.",
     "providerName": "Nome",
     "providerNamePlaceholder": "Ex. OpenAI, Anthropic",
-    "apiUrl": "URL da API",
-    "apiUrlPlaceholder": "https://api.openai.com/v1",
     "apiKey": "Chave da API",
     "apiKeyPlaceholder": "sk-...",
-    "apiKeyKeepCurrent": "Deixe em branco para manter atual",
-    "agentTypes": "Tipos de Agente",
-    "agentTypesRequired": "Pelo menos um tipo de agente é necessário.",
-    "agentType": "Tipo de Agente",
-    "agentTypeRequired": "O tipo de agente é obrigatório.",
-    "agentTypeImmutableHint": "O tipo de agente não pode ser alterado após a criação.",
-    "model": "Modelo",
-    "modelPlaceholderCodex": "gpt-6.2-sol / gpt-6.2-astra",
-    "modelPlaceholderGemini": "gemini-3-pro-preview",
-    "claudeMainModel": "Modelo Principal",
-    "claudeReasoningModel": "Modelo de Raciocínio (pensamento)",
-    "claudeHaikuDefaultModel": "Modelo Haiku Padrão",
-    "claudeSonnetDefaultModel": "Modelo Sonnet Padrão",
-    "claudeOpusDefaultModel": "Modelo Opus Padrão",
-    "claudeFableDefaultModel": "Modelo Fable Padrão",
-    "claudeCustomModelOption": "ID do modelo personalizado",
-    "claudeCustomModelOptionName": "Nome do modelo personalizado",
-    "claudeCustomModelOptionDescription": "Descrição do modelo personalizado",
-    "claudeCustomModelOptionHint": "Adiciona uma única entrada personalizada ao seletor de modelos do Claude (por exemplo, um modelo atrás de um gateway/proxy personalizado). Nome e descrição são informações de exibição opcionais.",
     "nameRequired": "O nome do provedor é obrigatório.",
-    "apiUrlRequired": "A URL da API é obrigatória.",
     "apiKeyRequired": "A chave da API é obrigatória.",
     "loadFailed": "Falha ao carregar provedores.",
-    "saveFailed": "Falha ao salvar alterações.",
     "createSuccess": "Provedor criado.",
     "editSuccess": "Provedor atualizado.",
     "deleteSuccess": "Provedor excluído.",
@@ -4957,7 +4959,43 @@
     "delete": "Excluir",
     "create": "Criar",
     "save": "Salvar",
-    "affectedRunningSessions": "{count, plural, one {# sessão ativa precisa reconectar para aplicar a alteração} other {# sessões ativas precisam reconectar para aplicar a alteração}}"
+    "affectedRunningSessions": "{count, plural, one {# sessão ativa precisa reconectar para aplicar a alteração} other {# sessões ativas precisam reconectar para aplicar a alteração}}",
+    "preset": "Modelo",
+    "presetCustom": "Personalizado",
+    "presetWithRegion": "{name} ({region})",
+    "presetRegion": {
+      "cn": "China",
+      "global": "Global"
+    },
+    "getApiKey": "Obter chave de API",
+    "showApiKey": "Mostrar chave de API",
+    "hideApiKey": "Ocultar chave de API",
+    "endpoints": "Endpoints de API",
+    "endpointsHint": "Uma URL base para cada formato de mensagens que o provedor oferece. Os agentes são associados a um provedor por esses formatos.",
+    "addEndpoint": "Adicionar endpoint",
+    "removeEndpoint": "Remover endpoint",
+    "protocol": "Formato de mensagens",
+    "baseUrl": "URL base",
+    "protocols": {
+      "anthropic_messages": "Anthropic Messages",
+      "openai_chat": "OpenAI Chat Completions",
+      "openai_responses": "OpenAI Responses",
+      "gemini": "Gemini"
+    },
+    "protocolUrlPlaceholder": {
+      "anthropic_messages": "https://api.anthropic.com",
+      "openai_chat": "https://api.openai.com/v1",
+      "openai_responses": "https://api.openai.com/v1",
+      "gemini": "https://generativelanguage.googleapis.com"
+    },
+    "usableBy": "Pode ser usado por: {agents}",
+    "usableByNone": "Nenhum agente usa este formato ainda.",
+    "models": "Modelos",
+    "modelsHint": "Os modelos oferecidos por este provedor, sugeridos na página de configurações de cada agente.",
+    "endpointRequired": "É necessário pelo menos um endpoint com URL base.",
+    "endpointInUse": "Após esta alteração, {agents} não teria nenhum formato de mensagem utilizável neste provedor. Vincule-o antes a outro provedor nas configurações dele.",
+    "filterByProtocol": "Filtrar por formato de mensagens",
+    "usedBy": "Em uso por"
   },
   "SkillMatrix": {
     "loading": "Carregando…",
@@ -6546,6 +6584,9 @@
     "followUpPlaceholderVerify": "Opcional: algo que deva revisar com atenção?",
     "followUpPlaceholderRetry": "Opcional: o que deve ser feito diferente? Ex.: rodar pnpm install antes",
     "followUpPlaceholderRequeue": "Opcional: por que você cancelou e o que deve mudar desta vez?",
+    "requeueSessionLabel": "Sessão da próxima execução",
+    "requeueSessionContinue": "Continuar a sessão cancelada",
+    "requeueSessionFresh": "Recomeçar em uma nova sessão",
     "actionArchive": "Arquivar",
     "actionUnarchive": "Desarquivar",
     "actionDefer": "Tratar depois",
@@ -7024,7 +7065,8 @@
         "provider_not_found": "O provedor de modelos vinculado não existe mais.",
         "key_source_not_allowed": "A lista de um provedor vinculado é buscada com a chave do próprio provedor.",
         "config_changed": "A configuração do Codex mudou durante o salvamento; tente de novo.",
-        "database": "Não foi possível ler as configurações: {message}"
+        "database": "Não foi possível ler as configurações: {message}",
+        "provider_endpoint_missing": "O provedor de modelos vinculado não tem um endpoint OpenAI Responses."
       }
     }
   },
@@ -10371,6 +10413,7 @@
     },
     "timeline": {
       "loadOlder": "Carregar anteriores",
+      "loadingOlder": "Carregando mensagens anteriores…",
       "empty": "Diga olá ou peça para ele cuidar de algo.",
       "newMessages": "Novas mensagens",
       "openTask": "Abrir no quadro",
@@ -11840,14 +11883,19 @@
       },
       "delete": {
         "title": "Excluir {name}?",
-        "description": "A memória e a conversa dele são excluídas junto. O assistente principal não pode ser excluído.",
+        "description": "A memória e a conversa dele são excluídas junto.",
+        "primaryDescription": "A conversa dele é excluída junto. Depois você pode configurar um assistente principal de novo.",
+        "workersFirst": "{count, plural, one {Ainda há # assistente de trabalho. Exclua-o} other {Ainda há # assistentes de trabalho. Exclua-os}} primeiro para poder excluir o assistente principal:",
+        "workersMore": "{count, plural, one {e mais #…} other {e mais #…}}",
         "running": "{count, plural, one {# trabalho que ele delegou ainda está} other {# trabalhos que ele delegou ainda estão}} em andamento:",
+        "primaryRunning": "{count, plural, one {# trabalho que ele delegou ainda está} other {# trabalhos que ele delegou ainda estão}} em andamento e {count, plural, one {será interrompido} other {serão interrompidos}}:",
         "handOver": "Passá-los ao assistente principal para acompanhar (recomendado)",
         "stop": "Pará-los",
         "messages": "{count, plural, one {# mensagem para ele ainda não foi respondida: ela volta para quem a enviou.} other {# mensagens para ele ainda não foram respondidas: elas voltam para quem as enviou.}}",
         "listJoiner": ", ",
         "dropWorkdir": "Excluir também o diretório de trabalho dele",
         "workdirCustom": "Você escolheu este diretório, então o codeg não mexe nele.",
+        "primaryWorkdirKept": "Desmarcado, o diretório é mantido (com a memória e o USER.md) e um assistente principal configurado de novo o retoma.",
         "cancel": "Cancelar",
         "confirm": "Excluir",
         "plans": "{count, plural, one {O plano dele para} other {Os # planos dele param}}: {titles}.",
@@ -12136,7 +12184,9 @@
         "title": "Descartar este assunto?",
         "description": "“{summary}” sai dos seus assuntos em aberto.",
         "confirm": "Descartar"
-      }
+      },
+      "listMore": "Mostrar tudo (mais {count})",
+      "listLess": "Mostrar menos"
     },
     "due": {
       "tomorrow": "Amanhã {time}",
@@ -13019,7 +13069,6 @@
         "loose": "Pontas soltas",
         "yesterday": "Seu dia de ontem"
       },
-      "more": "…e mais {count}",
       "bot": {
         "done": "terminou {count} ({titles})",
         "idle": "não terminou nada",

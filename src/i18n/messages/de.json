@@ -1129,6 +1129,26 @@
     "antigravity": {
       "configDescription": "Die Antigravity-CLI verwaltet die Anmeldung selbst. codeg startet `agy acp` direkt; diese Auswahl bestimmt nur die Authentifizierungsmethode: Die Google-Methoden nutzen die zwischengespeicherte Anmeldung der CLI wieder (nutze die browserfreie Anmeldung unten, wenn auf diesem Rechner kein Browser vorhanden ist), und die API-Key-Methoden lesen die hier eingetragenen Zugangsdaten. Modell und Sitzungsmodus sind nicht hier: Antigravity meldet sie über ACP, sodass die eigenen Auswahlfelder des Editors sie pro Sitzung verwalten.",
       "methodLabel": "Authentication method",
+      "sourceLabel": "Modellquelle",
+      "sourceGoogle": "Google-Anmeldung oder Google-API-Schlüssel",
+      "providerHint": "Sitzungen senden die Modellliste und jeden Turn an den Endpunkt dieses Anbieters, mit seinem Schlüssel als Bearer-Token. Die Google-Authentifizierung bleibt gespeichert und gilt wieder, wenn du zurückwechselst.",
+      "geminiFormatHint": "Im Gemini-Format sendet Antigravity ein \"labels\"-Objekt im Vertex-Stil und den Schlüssel als Bearer-Token; die meisten Gemini-kompatiblen Gateways lehnen das ab. Nutze OpenAI Chat Completions, sofern das Gateway nicht für Antigravity gebaut ist.",
+      "levels": {
+        "title": "Reasoning-Stufen",
+        "description": "Antigravity bietet eine Reasoning-Stufe nur für Modelle an, die als Stufenvarianten gelistet sind, Gateways listen aber IDs ohne Stufe. Wähle die Stufen jedes Modells: Sobald ein Modell eine hat, nutzen Sitzungen diese Liste statt der des Gateways.",
+        "models": "Modelle",
+        "empty": "Noch keine Modelle. Rufe die Modelle des Anbieters ab oder füge eines hinzu.",
+        "defaultLevel": "Standard",
+        "defaultLevelOf": "Standard-Reasoning-Stufe für {id}",
+        "unverified": "Antigravity sendet dieses Modell womöglich als \"{id}-high\" statt als {id} mit Stufe, was das Gateway ablehnen kann.",
+        "names": {
+          "low": "Niedrig",
+          "medium": "Mittel",
+          "high": "Hoch",
+          "xhigh": "Extra",
+          "max": "Maximal"
+        }
+      },
       "methods": {
         "oauth-personal": "Sign in with Google",
         "oauth-business": "Gemini Enterprise",
@@ -1228,7 +1248,8 @@
       "baseUrlHint": "Leer für den offiziellen Endpunkt. Ein eigener muss DeepSeeks Anthropic-kompatible Messages-API bereitstellen.",
       "baseUrlInvalid": "Vollständige http(s)-URL ohne Query-String eingeben, zum Beispiel https://api.deepseek.com/anthropic",
       "apiKeyLabel": "API-Schlüssel",
-      "apiKeyHint": "Wird als DEEPSEEK_API_KEY übergeben. Ein per deepseek-acp --setup gespeicherter Schlüssel hat Vorrang; zum Ändern dort neu anmelden."
+      "apiKeyHint": "Wird als DEEPSEEK_API_KEY übergeben. Ein per deepseek-acp --setup gespeicherter Schlüssel hat Vorrang; zum Ändern dort neu anmelden.",
+      "sourceLabel": "Verbindung"
     },
     "codex": {
       "configDescription": "Schnelle Einrichtung von API-URL, API-Schlüssel und Modell, synchron mit `auth.json` / `config.toml`.",
@@ -1608,9 +1629,9 @@
     "authModeCustomEndpointHint": "API-URL und API-Key manuell für einen benutzerdefinierten Endpunkt konfigurieren.",
     "authModeModelProvider": "Modellanbieter",
     "modelProvider": "Modellanbieter",
-    "modelProviderHint": "API-URL, API-Key und Modell eines konfigurierten Modellanbieters verwenden.",
+    "modelProviderHint": "Nutzt Endpunkt und API-Schlüssel eines eingerichteten Modellanbieters. Die Modelle werden hier festgelegt.",
     "selectModelProvider": "Modellanbieter auswählen",
-    "noModelProviderAvailable": "Kein Modellanbieter für diesen Agent konfiguriert. Gehen Sie zu den Modellanbieter-Einstellungen, um einen hinzuzufügen.",
+    "noModelProviderAvailable": "Kein Modellanbieter bietet ein Nachrichtenformat an, das dieser Agent spricht. Füge einen unter Modellanbieter hinzu.",
     "claude": {
       "authMode": "Authentifizierungsmodus",
       "officialSubscription": "Offizielles Abonnement",
@@ -2572,7 +2593,12 @@
       "search": "Suchen",
       "openSettings": "Einstellungen öffnen",
       "backToConversations": "Zurück zu Konversationen",
-      "withShortcut": "{label} (Tastenkürzel: {shortcut})"
+      "withShortcut": "{label} (Tastenkürzel: {shortcut})",
+      "openConversations": "Geöffnete Unterhaltungen",
+      "openFiles": "Geöffnete Dateien",
+      "noOpenConversations": "Keine geöffneten Unterhaltungen",
+      "noOpenFiles": "Keine geöffneten Dateien",
+      "closeTab": "Tab schließen"
     },
     "statusBar": {
       "connection": {
@@ -4911,42 +4937,18 @@
   },
   "ModelProviderSettings": {
     "sectionTitle": "Modellanbieter",
-    "sectionDescription": "API-Anbieter-Zugangsdaten für Agenten verwalten.",
+    "sectionDescription": "Füge jeden API-Anbieter nur einmal hinzu, mit dem Endpunkt jedes Nachrichtenformats, das er anbietet. Jeder Agent, der eines dieser Formate spricht, kann ihn nutzen.",
     "filterAll": "Alle",
-    "providerListTitle": "Konfigurierte Anbieter",
     "addProvider": "Anbieter hinzufügen",
     "editProvider": "Anbieter bearbeiten",
     "noProviders": "Noch keine Modellanbieter konfiguriert.",
     "providerName": "Name",
     "providerNamePlaceholder": "z.B. OpenAI, Anthropic",
-    "apiUrl": "API-URL",
-    "apiUrlPlaceholder": "https://api.openai.com/v1",
     "apiKey": "API-Schlüssel",
     "apiKeyPlaceholder": "sk-...",
-    "apiKeyKeepCurrent": "Leer lassen, um aktuellen Wert beizubehalten",
-    "agentTypes": "Agententypen",
-    "agentTypesRequired": "Mindestens ein Agententyp ist erforderlich.",
-    "agentType": "Agententyp",
-    "agentTypeRequired": "Agententyp ist erforderlich.",
-    "agentTypeImmutableHint": "Der Agententyp kann nach der Erstellung nicht mehr geändert werden.",
-    "model": "Modell",
-    "modelPlaceholderCodex": "gpt-6.2-sol / gpt-6.2-astra",
-    "modelPlaceholderGemini": "gemini-3-pro-preview",
-    "claudeMainModel": "Hauptmodell",
-    "claudeReasoningModel": "Reasoning-Modell (Thinking)",
-    "claudeHaikuDefaultModel": "Standard Haiku-Modell",
-    "claudeSonnetDefaultModel": "Standard Sonnet-Modell",
-    "claudeOpusDefaultModel": "Standard Opus-Modell",
-    "claudeFableDefaultModel": "Standard Fable-Modell",
-    "claudeCustomModelOption": "Benutzerdefinierte Modell-ID",
-    "claudeCustomModelOptionName": "Name des benutzerdefinierten Modells",
-    "claudeCustomModelOptionDescription": "Beschreibung des benutzerdefinierten Modells",
-    "claudeCustomModelOptionHint": "Fügt der Modellauswahl von Claude einen einzelnen benutzerdefinierten Eintrag hinzu (z. B. ein Modell hinter einem benutzerdefinierten Gateway/Proxy). Name und Beschreibung sind optionale Anzeigeangaben.",
     "nameRequired": "Anbietername ist erforderlich.",
-    "apiUrlRequired": "API-URL ist erforderlich.",
     "apiKeyRequired": "API-Schlüssel ist erforderlich.",
     "loadFailed": "Anbieter konnten nicht geladen werden.",
-    "saveFailed": "Änderungen konnten nicht gespeichert werden.",
     "createSuccess": "Anbieter erstellt.",
     "editSuccess": "Anbieter aktualisiert.",
     "deleteSuccess": "Anbieter gelöscht.",
@@ -4957,7 +4959,43 @@
     "delete": "Löschen",
     "create": "Erstellen",
     "save": "Speichern",
-    "affectedRunningSessions": "{count, plural, one {# laufende Sitzung muss zum Anwenden neu verbunden werden} other {# laufende Sitzungen müssen zum Anwenden neu verbunden werden}}"
+    "affectedRunningSessions": "{count, plural, one {# laufende Sitzung muss zum Anwenden neu verbunden werden} other {# laufende Sitzungen müssen zum Anwenden neu verbunden werden}}",
+    "preset": "Vorlage",
+    "presetCustom": "Benutzerdefiniert",
+    "presetWithRegion": "{name} ({region})",
+    "presetRegion": {
+      "cn": "China",
+      "global": "Global"
+    },
+    "getApiKey": "API-Schlüssel holen",
+    "showApiKey": "API-Schlüssel anzeigen",
+    "hideApiKey": "API-Schlüssel verbergen",
+    "endpoints": "API-Endpunkte",
+    "endpointsHint": "Eine Basis-URL pro Nachrichtenformat, das der Anbieter anbietet. Agenten werden über diese Formate einem Anbieter zugeordnet.",
+    "addEndpoint": "Endpunkt hinzufügen",
+    "removeEndpoint": "Endpunkt entfernen",
+    "protocol": "Nachrichtenformat",
+    "baseUrl": "Basis-URL",
+    "protocols": {
+      "anthropic_messages": "Anthropic Messages",
+      "openai_chat": "OpenAI Chat Completions",
+      "openai_responses": "OpenAI Responses",
+      "gemini": "Gemini"
+    },
+    "protocolUrlPlaceholder": {
+      "anthropic_messages": "https://api.anthropic.com",
+      "openai_chat": "https://api.openai.com/v1",
+      "openai_responses": "https://api.openai.com/v1",
+      "gemini": "https://generativelanguage.googleapis.com"
+    },
+    "usableBy": "Nutzbar für: {agents}",
+    "usableByNone": "Noch kein Agent nutzt dieses Format.",
+    "models": "Modelle",
+    "modelsHint": "Die Modelle dieses Anbieters, als Vorschläge auf der Einstellungsseite jedes Agenten.",
+    "endpointRequired": "Mindestens ein Endpunkt mit Basis-URL ist erforderlich.",
+    "endpointInUse": "Nach dieser Änderung hätte {agents} bei diesem Anbieter kein nutzbares Nachrichtenformat mehr. Binde es zuerst in seinen Einstellungen an einen anderen Anbieter.",
+    "filterByProtocol": "Nach Nachrichtenformat filtern",
+    "usedBy": "Verwendet von"
   },
   "SkillMatrix": {
     "loading": "Wird geladen…",
@@ -6546,6 +6584,9 @@
     "followUpPlaceholderVerify": "Optional: Worauf soll es besonders achten?",
     "followUpPlaceholderRetry": "Optional: Was soll diesmal anders laufen? Z. B. zuerst pnpm install ausführen",
     "followUpPlaceholderRequeue": "Optional: Warum hast du abgebrochen, und was soll diesmal anders sein?",
+    "requeueSessionLabel": "Sitzung für den nächsten Lauf",
+    "requeueSessionContinue": "Abgebrochene Sitzung fortsetzen",
+    "requeueSessionFresh": "In einer neuen Sitzung neu beginnen",
     "actionArchive": "Archivieren",
     "actionUnarchive": "Dearchivieren",
     "actionDefer": "Später erledigen",
@@ -7024,7 +7065,8 @@
         "provider_not_found": "Der verknüpfte Modellanbieter existiert nicht mehr.",
         "key_source_not_allowed": "Die Liste eines verknüpften Anbieters wird mit dessen eigenem Schlüssel abgerufen.",
         "config_changed": "Die Codex-Konfiguration wurde beim Speichern geändert; versuche es erneut.",
-        "database": "Die Einstellungen konnten nicht gelesen werden: {message}"
+        "database": "Die Einstellungen konnten nicht gelesen werden: {message}",
+        "provider_endpoint_missing": "Der verknüpfte Modellanbieter hat keinen OpenAI-Responses-Endpunkt."
       }
     }
   },
@@ -10371,6 +10413,7 @@
     },
     "timeline": {
       "loadOlder": "Frühere laden",
+      "loadingOlder": "Frühere Nachrichten werden geladen…",
       "empty": "Sag Hallo oder gib ihm eine Aufgabe.",
       "newMessages": "Neue Nachrichten",
       "openTask": "Im Board öffnen",
@@ -11840,14 +11883,19 @@
       },
       "delete": {
         "title": "{name} löschen?",
-        "description": "Sein Gedächtnis und seine Unterhaltung werden mitgelöscht. Der Hauptassistent kann nicht gelöscht werden.",
+        "description": "Sein Gedächtnis und seine Unterhaltung werden mitgelöscht.",
+        "primaryDescription": "Seine Unterhaltung wird mitgelöscht. Danach kannst du erneut einen Hauptassistenten einrichten.",
+        "workersFirst": "{count, plural, one {Es gibt noch # Arbeitsassistenten. Lösche ihn} other {Es gibt noch # Arbeitsassistenten. Lösche sie}} zuerst, dann kann der Hauptassistent gelöscht werden:",
+        "workersMore": "{count, plural, one {und # weiterer…} other {und # weitere…}}",
         "running": "{count, plural, one {# von ihm vergebene Aufgabe läuft} other {# von ihm vergebene Aufgaben laufen}} noch:",
+        "primaryRunning": "{count, plural, one {# von ihm vergebene Aufgabe läuft} other {# von ihm vergebene Aufgaben laufen}} noch und {count, plural, one {wird} other {werden}} gestoppt:",
         "handOver": "An den Hauptassistenten übergeben, der sie weiterverfolgt (empfohlen)",
         "stop": "Anhalten",
         "messages": "{count, plural, one {# Nachricht an ihn ist noch unbeantwortet: Sie geht an den Absender zurück.} other {# Nachrichten an ihn sind noch unbeantwortet: Sie gehen an ihre Absender zurück.}}",
         "listJoiner": ", ",
         "dropWorkdir": "Auch sein Arbeitsverzeichnis löschen",
         "workdirCustom": "Dieses Verzeichnis hast du gewählt, daher lässt codeg es unangetastet.",
+        "primaryWorkdirKept": "Nicht angehakt bleibt das Verzeichnis erhalten (mit Gedächtnis und USER.md), und ein neu eingerichteter Hauptassistent übernimmt es.",
         "cancel": "Abbrechen",
         "confirm": "Löschen",
         "plans": "{count, plural, one {Sein Plan stoppt} other {Seine # Pläne stoppen}}: {titles}.",
@@ -12136,7 +12184,9 @@
         "title": "Diese Sache verwerfen?",
         "description": "„{summary}“ verschwindet aus deinen offenen Sachen.",
         "confirm": "Verwerfen"
-      }
+      },
+      "listMore": "Alle anzeigen ({count} weitere)",
+      "listLess": "Weniger anzeigen"
     },
     "due": {
       "tomorrow": "Morgen {time}",
@@ -13019,7 +13069,6 @@
         "loose": "Offene Enden",
         "yesterday": "Dein Gestern"
       },
-      "more": "…und {count} weitere",
       "bot": {
         "done": "{count} erledigt ({titles})",
         "idle": "nichts erledigt",
