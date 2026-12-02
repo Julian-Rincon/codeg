@@ -135,6 +135,12 @@ async fn follow(app: AppHandle, mut rx: watch::Receiver<Wanted>) {
                     shown = Some(mark.id);
                     place(&app, &window, mark.at);
                     overlay::show(&window);
+                    // On Linux the window has no GdkWindow until it is first
+                    // shown, and tao 0.37.1 unwraps it for this request
+                    // (event_loop.rs:457), aborting the whole app. Queued
+                    // behind the show on the main thread, it now finds one.
+                    #[cfg(target_os = "linux")]
+                    let _ = window.set_ignore_cursor_events(true);
                     let _ = app.emit_to(
                         MARKER_LABEL,
                         MARKER_EVENT,
@@ -189,7 +195,9 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
             .build();
     match built {
         Ok(window) => {
-            // Clicks pass through to whatever is under the mark.
+            // Clicks pass through to whatever is under the mark. On Linux
+            // this waits for the first show (see `follow`).
+            #[cfg(not(target_os = "linux"))]
             let _ = window.set_ignore_cursor_events(true);
             Some(window)
         }
