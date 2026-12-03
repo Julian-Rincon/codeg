@@ -80,6 +80,8 @@ pub const KEY_COMPUTER_TOOLS_CLIPBOARD_ENABLED: &str = "computer_tools.clipboard
 /// `false`. Absent is `false`: sharing the screen shares every window there
 /// is, the ones that come up later included.
 pub const KEY_COMPUTER_TOOLS_SCREEN_ENABLED: &str = "computer_tools.screen_enabled";
+/// `phantom-compu auto on|off`: share d1 automatically at startup/reactivation.
+pub const KEY_COMPUTER_TOOLS_AUTO_SCREEN_D1: &str = "computer_tools.auto_screen_d1";
 
 /// The grant timeout when the user has chosen none.
 pub const DEFAULT_GRANT_TTL_MINUTES: u32 = 30;
@@ -124,6 +126,9 @@ pub struct ComputerToolsSettings {
     /// Whether the entire screen is offered in the share picker.
     #[serde(default)]
     pub screen_enabled: bool,
+    /// `phantom-compu auto on`: share d1 automatically. Off unless turned on.
+    #[serde(default)]
+    pub auto_screen_d1: bool,
 }
 
 fn default_ttl() -> u32 {
@@ -157,6 +162,7 @@ impl Default for ComputerToolsSettings {
             launch_enabled: false,
             clipboard_enabled: false,
             screen_enabled: false,
+            auto_screen_d1: false,
         }
     }
 }
@@ -176,6 +182,7 @@ impl ComputerToolsSettings {
             launch_enabled: self.launch_enabled,
             clipboard_enabled: self.clipboard_enabled,
             screen_enabled: self.screen_enabled,
+            auto_screen_d1: self.auto_screen_d1,
             // Kept by the runtime handle, not by the record.
             switched_off: 0,
         }
@@ -309,6 +316,12 @@ pub async fn load_computer_tools_settings(conn: &DatabaseConnection) -> Computer
     {
         settings.screen_enabled = v;
     }
+    if let Some(v) = get(KEY_COMPUTER_TOOLS_AUTO_SCREEN_D1)
+        .await
+        .and_then(|r| r.parse().ok())
+    {
+        settings.auto_screen_d1 = v;
+    }
     settings
 }
 
@@ -374,6 +387,9 @@ pub struct ComputerToolsPreferences {
     pub clipboard_enabled: Option<bool>,
     #[serde(default)]
     pub screen_enabled: Option<bool>,
+    /// `phantom-compu auto on|off`. Left as it is when absent.
+    #[serde(default)]
+    pub auto_screen_d1: Option<bool>,
 }
 
 /// Move the grant timeout, the user's blocklist (their additions and the
@@ -402,6 +418,7 @@ pub async fn set_computer_tools_preferences_core(
         launch_enabled,
         clipboard_enabled,
         screen_enabled,
+        auto_screen_d1,
     } = preferences;
     let blocklist = blocklist
         .map(|list| serde_json::to_string(&normalize_blocklist(list)))
@@ -426,6 +443,7 @@ pub async fn set_computer_tools_preferences_core(
         launch_enabled.map(|on| (KEY_COMPUTER_TOOLS_LAUNCH_ENABLED, on.to_string())),
         clipboard_enabled.map(|on| (KEY_COMPUTER_TOOLS_CLIPBOARD_ENABLED, on.to_string())),
         screen_enabled.map(|on| (KEY_COMPUTER_TOOLS_SCREEN_ENABLED, on.to_string())),
+        auto_screen_d1.map(|on| (KEY_COMPUTER_TOOLS_AUTO_SCREEN_D1, on.to_string())),
     ]
     .into_iter()
     .flatten()
@@ -583,6 +601,7 @@ pub async fn set_computer_tools_preferences(
     launch_enabled: Option<bool>,
     clipboard_enabled: Option<bool>,
     screen_enabled: Option<bool>,
+    auto_screen_d1: Option<bool>,
 ) -> Result<ComputerToolsSettings, AppCommandError> {
     let preferences = ComputerToolsPreferences {
         grant_ttl_minutes,
@@ -595,6 +614,7 @@ pub async fn set_computer_tools_preferences(
         launch_enabled,
         clipboard_enabled,
         screen_enabled,
+        auto_screen_d1,
     };
     #[cfg(feature = "tauri-runtime")]
     {

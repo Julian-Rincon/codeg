@@ -272,3 +272,47 @@ pub async fn computer_driver_uninstall(
         computer_driver_uninstall_core(service, &state.db.conn).await?,
     ))
 }
+
+/// `phantom-compu`: turn on (or off) sharing-the-entire-screen policy, only
+/// from loopback. Routed under `/api/computer_*`, so `computer_loopback_only`
+/// applies.
+#[derive(Deserialize)]
+pub struct SetFlagParams {
+    pub enabled: bool,
+}
+
+pub async fn computer_set_screen_enabled(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<SetFlagParams>,
+) -> Result<Json<()>, AppCommandError> {
+    crate::commands::computer_tools::set_computer_tools_preferences_core(
+        &state.db.conn,
+        &state.computer_tools_config,
+        &state.emitter,
+        crate::commands::computer_tools::ComputerToolsPreferences {
+            screen_enabled: Some(params.enabled),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(Json(()))
+}
+
+/// `phantom-compu auto on|off`: persist share-d1-at-startup, only from
+/// loopback. Routed under `/api/computer_*`.
+pub async fn computer_set_auto_screen(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<SetFlagParams>,
+) -> Result<Json<()>, AppCommandError> {
+    crate::commands::computer_tools::set_computer_tools_preferences_core(
+        &state.db.conn,
+        &state.computer_tools_config,
+        &state.emitter,
+        crate::commands::computer_tools::ComputerToolsPreferences {
+            auto_screen_d1: Some(params.enabled),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(Json(()))
+}

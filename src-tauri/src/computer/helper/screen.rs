@@ -180,13 +180,85 @@ pub async fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperErr
         .await
         .map_err(|e| HelperError::failed(format!("the screen's windows could not be read: {e}")))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    // Linux, KDE Plasma on Wayland: the windows are KWin's own list, read
+    // over D-Bus (see `kwin`); anything that cannot be read whole fails
+    // closed — no capture, no action.
+    #[cfg(all(target_os = "linux", feature = "computer-helper"))]
     {
         let _ = (me, blocklist);
+        linux_windows(rules).await
+    }
+    #[cfg(all(not(any(target_os = "macos", windows)), not(all(target_os = "linux", feature = "computer-helper"))))]
+    {
+        let _ = (me, blocklist, rules);
         Err(HelperError::failed(
             "The entire screen is not offered on this system: share windows or applications \
              instead.",
         ))
+    }
+}
+
+/// Linux, KDE on Wayland: the windows on the screen as KWin has them, judged
+/// by `rules`. A list that cannot be read whole, or KWin effects that move
+/// windows, is no list: nothing is captured or acted on.
+#[cfg(all(target_os = "linux", feature = "computer-helper"))]
+async fn linux_windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
+    if !kde_wayland() {
+        return Err(HelperError::failed(
+            "The entire screen is not offered on Linux except on KDE Plasma in Wayland; share \
+             windows or applications instead.",
+        ));
+    }
+    let blocklist = Blocklist::from_entries(&rules.blocklist);
+    let me = rules.me.clone();
+    let snapshot = super::kwin::listing().await?;
+    if let Some(effect) = super::kwin::moving_effect(&snapshot.active_effects) {
+        return Err(HelperError::failed(format!(
+            "KWin is running an effect that moves windows ({effect}); no picture of the screen \
+             can be trusted right now, so nothing was captured"
+        )));
+    }
+    let identify = |pid: u32| super::kwin::process(pid);
+    let judged = super::kwin::judge(&snapshot.listing, &me, &blocklist, identify);
+    // Every screen wholly covered by never-shared windows: nothing to see.
+    if let Some(covering) = super::kwin::covering(&snapshot.listing.screens, &judged) {
+        return Err(HelperError::failed(format!(
+            "the screens are wholly covered by windows that are never shared ({}), so nothing \
+             can be seen",
+            covering.join(", ")
+        )));
+    }
+    Ok(judged.into_iter().map(|j| j.window).collect())
+}
+
+/// KDE Plasma on Wayland: `XDG_CURRENT_DESKTOP` names KDE and `WAYLAND_DISPLAY`
+/// is set. The only Linux on which the entire screen (d1) is offered.
+pub fn kde_wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let kde = desktop
+            .split(':')
+            .any(|part| part.trim().eq_ignore_ascii_case("kde"));
+        let wayland = std::env::var("WAYLAND_DISPLAY").map(|v| !v.is_empty()).unwrap_or(false);
+        kde && wayland
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Whether this platform offers the entire screen (d1) at all; the policy
+/// switch still has to be on.
+pub fn screen_offered_platform() -> bool {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        kde_wayland()
     }
 }
 
@@ -240,7 +312,7 @@ const CORNER: f64 = 8.0;
 /// Whether a point on the screen, in desktop units, is in one of its
 /// corners ([`CORNER`]). macOS only: elsewhere a corner does nothing of the
 /// kind.
-fn in_a_corner(x: f64, y: f64) -> bool {
+async fn in_a_corner(x: f64, y: f64) -> bool {
     #[cfg(target_os = "macos")]
     {
         let Some(screen) = main_display() else {
@@ -253,7 +325,17 @@ fn in_a_corner(x: f64, y: f64) -> bool {
         let (right, bottom) = (screen.x + screen.width, screen.y + screen.height);
         (near(x, left) || near(x, right)) && (near(y, top) || near(y, bottom))
     }
-    #[cfg(not(target_os = "macos"))]
+    // Linux, KDE on Wayland: KDE hot corners (overview, locking, sleeping)
+    // at the corners of any screen; nothing can be ruled out when KWin's
+    // screens cannot be read. Fail closed.
+    #[cfg(all(target_os = "linux", feature = "computer-helper"))]
+    {
+        match super::kwin::listing().await {
+            Ok(snap) => super::kwin::in_a_corner(x, y, &snap.listing.screens),
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "computer-helper"))))]
     {
         let _ = (x, y);
         false
@@ -557,7 +639,7 @@ fn lands_allowed(windows: &[ScreenWindow], (x, y): (f64, f64)) -> bool {
 /// point off a picture of the screen as it is at the moment of the action;
 /// elsewhere the point goes to the driver in the screen's own pixels, the
 /// units it was judged in.
-fn same_screen(geometry: &ScreenGeometry) -> bool {
+async fn same_screen(geometry: &ScreenGeometry) -> bool {
     #[cfg(target_os = "macos")]
     {
         let Some((screen, scale)) = main_display_now() else {
@@ -567,7 +649,22 @@ fn same_screen(geometry: &ScreenGeometry) -> bool {
             && (screen.height - geometry.height).abs() < 0.5
             && (scale - geometry.scale).abs() < 0.01
     }
-    #[cfg(not(target_os = "macos"))]
+    // Linux, KDE on Wayland: a screen is still there matching the picture's
+    // size and scaling; KWin unreadable, nothing can be ruled out. Fail
+    // closed.
+    #[cfg(all(target_os = "linux", feature = "computer-helper"))]
+    {
+        const EPS: f64 = 0.01;
+        match super::kwin::listing().await {
+            Ok(snap) => snap.listing.screens.iter().any(|s| {
+                (s.width - geometry.width).abs() < 0.5
+                    && (s.height - geometry.height).abs() < 0.5
+                    && (s.scale - geometry.scale).abs() < EPS
+            }),
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "computer-helper"))))]
     {
         let _ = geometry;
         true
@@ -625,7 +722,7 @@ pub async fn act(
             "an action on the screen is at a point of its picture",
         ));
     }
-    if !same_screen(&geometry) {
+    if !same_screen(&geometry).await {
         return Err(HelperError::new(
             HelperErrorCode::StaleRef,
             "The screen changed since that screenshot — its size or its scaling — so a point \
@@ -634,7 +731,14 @@ pub async fn act(
         ));
     }
     let landings: Vec<Landing> = points.iter().map(|p| landing(p, scale)).collect();
-    if landings.iter().any(|l| in_a_corner(l.screen.0, l.screen.1)) {
+    let mut any_corner = false;
+    for l in &landings {
+        if in_a_corner(l.screen.0, l.screen.1).await {
+            any_corner = true;
+            break;
+        }
+    }
+    if any_corner {
         return Err(HelperError::new(
             HelperErrorCode::OutOfTarget,
             "That point is in a corner of the screen, where the pointer arriving sets off what \

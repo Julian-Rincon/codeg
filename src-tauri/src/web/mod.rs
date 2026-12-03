@@ -912,6 +912,16 @@ pub(crate) async fn do_start_web_server_tauri(
     let static_dir = find_static_dir_tauri(&app);
 
     // Build AppState for the router
+    // Computer use on the desktop app's own web service is wired in only
+    // for `phantom-compu`, a local CLI: `/api/computer_*` stays reachable
+    // only from loopback, never remotely or over Tailscale.
+    let computer_service_lock = std::sync::OnceLock::new();
+    {
+        use tauri::Manager;
+        if let Some(svc) = app.try_state::<std::sync::Arc<crate::commands::computer::ComputerService>>() {
+            let _ = computer_service_lock.set(svc.inner().clone());
+        }
+    }
     let app_state = Arc::new(AppState {
         // The service and access the desktop built at startup, so a CLI
         // reaching this web service and one on the loopback see the same runs.
@@ -1018,9 +1028,10 @@ pub(crate) async fn do_start_web_server_tauri(
             .state::<crate::acp::computer_tools::ComputerToolsRuntimeConfig>()
             .inner()
             .clone(),
-        // Never set here: the desktop's screen is shared from its own
-        // window, not by the clients of its web service.
-        computer_service: std::sync::OnceLock::new(),
+        // The desktop's computer service, for `phantom-compu`, reachable
+        // only from loopback (`computer_loopback_only`); the desktop's own
+        // window shares the screen too.
+        computer_service: computer_service_lock,
         system_op_lock: crate::app_state::default_system_op_lock(),
         // Reuse the same handle the desktop `app_update` commands write to so
         // HTTP and webview readers see the identical update snapshot.
@@ -1050,7 +1061,8 @@ pub(crate) async fn do_start_web_server_tauri(
         token.clone(),
         static_dir,
         shutdown_signal.clone(),
-    );
+    )
+    .layer(axum::middleware::from_fn(router::computer_loopback_only));
 
     let local_addr = listener.local_addr().ok();
     let actual_port = local_addr.map(|a| a.port()).unwrap_or(port_val);
@@ -1061,7 +1073,11 @@ pub(crate) async fn do_start_web_server_tauri(
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
-        let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+        let serve = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
         });
         if let Err(e) = serve.await {

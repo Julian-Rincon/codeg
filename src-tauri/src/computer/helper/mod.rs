@@ -33,6 +33,8 @@ pub mod driver_proc;
 #[cfg(windows)]
 pub mod hwnd;
 pub mod keystate;
+#[cfg(any(test, all(target_os = "linux", feature = "computer-helper")))]
+pub mod kwin;
 pub mod mcp;
 pub mod ops;
 pub mod screen;
@@ -750,15 +752,15 @@ impl Delivery {
     }
 }
 
-/// The entire screen is offered on macOS and Windows; Linux has no one list
-/// of every window on it to judge them by (and Wayland no picture of it).
+/// The entire screen is offered on macOS and Windows, and on Linux KDE
+/// Plasma in Wayland (KWin's window list, see `kwin`); elsewhere it is not.
 fn screen_offered() -> Result<(), HelperError> {
-    if cfg!(any(target_os = "macos", windows)) {
+    if screen::screen_offered_platform() {
         Ok(())
     } else {
         Err(HelperError::new(
             HelperErrorCode::ActionFailed,
-            "The entire screen is not offered on Linux: share windows or applications instead.",
+            "The entire screen is not offered here: share windows or applications instead.",
         ))
     }
 }

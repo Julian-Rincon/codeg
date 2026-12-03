@@ -804,6 +804,11 @@ pub struct ComputerToolsConfig {
     /// Whether the person may share the entire screen at once. Off unless
     /// they turned it on; turning it off ends the screen's share.
     pub screen_enabled: bool,
+    /// `phantom-compu auto on`: share the entire screen (d1, control)
+    /// automatically at startup and when computer use is re-enabled — but
+    /// only while `enabled` and `screen_enabled` are both on. Off unless the
+    /// person turned it on. Set by the `phantom-compu` CLI.
+    pub auto_screen_d1: bool,
     /// How many times the group has been switched off since codeg started.
     /// Kept by [`ComputerToolsRuntimeConfig::set`], never persisted: it is
     /// what lets a watcher that only sees the latest value — a quick off and
@@ -826,6 +831,7 @@ impl Default for ComputerToolsConfig {
             launch_enabled: false,
             clipboard_enabled: false,
             screen_enabled: false,
+            auto_screen_d1: false,
             switched_off: 0,
         }
     }

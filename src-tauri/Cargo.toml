@@ -56,7 +56,7 @@ test-utils = ["computer-helper", "server-bin", "mcp-bin", "cli-bin"]
 # `tauri build` would compile is not the helper that ships. That is the one
 # `prepare-sidecars` builds with this feature — a sidecar, and on macOS an app
 # of its own (see `tauri.macos.conf.json`).
-computer-helper = ["dep:x11rb"]
+computer-helper = ["dep:x11rb", "dep:zbus"]
 # The `codeg-server` binary. Off unless asked for, for the same reason: the
 # desktop app serves its web interface from its own process and has no use
 # for a second server, so it must not ship one (70–90 MB) in its bundle.
@@ -352,6 +352,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_40"], optional = true }
 # desktop — and which modifier keys are held. The helper's alone, so only
 # with `computer-helper`. Pure Rust; the version the driver itself uses.
 x11rb = { version = "0.13", optional = true }
+zbus = { version = "5", optional = true, default-features = false, features = ["tokio"] }
 gtk = { version = "0.18", optional = true }
 javascriptcore-rs = { version = "=1.1.2", optional = true }
 

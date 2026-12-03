@@ -18,6 +18,30 @@ use super::{auth, handlers, ws};
 use crate::app_state::AppState;
 use tracing::Instrument;
 
+/// Restrict `/api/computer_*` routes to callers from a loopback address.
+/// The desktop app's own web service wires its computer service only for
+/// `phantom-compu`, a local CLI; a caller from anywhere else — a remote web
+/// client, Tailscale, a proxy — must not be able to share the screen or stop
+/// it. Fail closed: a call whose peer cannot be told is refused.
+pub async fn computer_loopback_only(
+    req: axum::extract::Request,
+    next: Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    if !path.starts_with("/api/computer") {
+        return next.run(req).await;
+    }
+    let local = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip().is_loopback())
+        .unwrap_or(false);
+    if !local {
+        return (StatusCode::FORBIDDEN, "computer use is reachable only from this machine").into_response();
+    }
+    next.run(req).await
+}
+
 /// Token-only authentication: the desktop app's web service and the tests.
 pub fn build_router(
     state: Arc<AppState>,
@@ -219,6 +243,14 @@ pub fn build_router_with_srn(
         .route(
             "/computer_share_screen",
             post(handlers::computer::computer_share_screen),
+        )
+        .route(
+            "/computer_set_screen_enabled",
+            post(handlers::computer::computer_set_screen_enabled),
+        )
+        .route(
+            "/computer_set_auto_screen",
+            post(handlers::computer::computer_set_auto_screen),
         )
         .route(
             "/computer_revoke_all",

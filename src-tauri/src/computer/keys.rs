@@ -435,13 +435,17 @@ fn never_chord(chord: &Chord, platform: Platform) -> bool {
                     && m.alt
                     && matches!(key, Key::Delete | Key::Backspace | Key::Tab))
         }
-        // Lock (Super+L, Ctrl+Alt+L), log out (Ctrl+Alt+Delete), ending the
-        // X server (Ctrl+Alt+Backspace).
+        // KDE Plasma 6: lock (Super+L, Ctrl+Alt+L), log out (Ctrl+Alt+Delete),
+        // ending the X server (Ctrl+Alt+Backspace); the Overview (Super+W,
+        // Super+Tab); the window switcher (Alt+Tab, Alt+`) which draws every
+        // window at once; KRunner (Super+Space).
         Platform::Linux => {
             (m.meta && key == Key::Char('l'))
                 || (m.control
                     && m.alt
                     && matches!(key, Key::Char('l') | Key::Delete | Key::Backspace))
+                || (m.meta && matches!(key, Key::Char('w') | Key::Tab | Key::Space))
+                || (m.alt && matches!(key, Key::Tab | Key::Char('`')))
         }
     }
 }

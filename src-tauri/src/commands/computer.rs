@@ -651,15 +651,20 @@ impl ComputerService {
             let mut seen = changes.borrow_and_update().clone();
             if let Some(service) = watcher.upgrade() {
                 service.follow(&seen, false).await;
+                // `phantom-compu auto on`: share d1 at startup.
+                service.auto_share_screen(&seen).await;
             }
             while changes.changed().await.is_ok() {
                 let next = changes.borrow_and_update().clone();
                 let Some(service) = watcher.upgrade() else {
                     break;
                 };
-                service
-                    .follow(&next, next.switched_off != seen.switched_off)
-                    .await;
+                let went_off = next.switched_off != seen.switched_off;
+                service.follow(&next, went_off).await;
+                // ...and when computer use is re-activated.
+                if went_off {
+                    service.auto_share_screen(&next).await;
+                }
                 seen = next;
             }
         });
@@ -715,6 +720,22 @@ impl ComputerService {
         }
         if config.enabled {
             self.backend.open().await;
+        }
+    }
+
+    /// `phantom-compu auto on`: share the entire screen (d1, control) now,
+    /// when auto is on AND computer use AND the entire-screen switch are
+    /// both on. Never on a Stop already noted; Stop still ends it.
+    async fn auto_share_screen(self: &Arc<Self>, config: &ComputerToolsConfig) {
+        if !(config.auto_screen_d1 && config.enabled && config.screen_enabled) {
+            return;
+        }
+        if !crate::computer::helper::screen::screen_offered_platform() {
+            return;
+        }
+        let since = self.stop_count();
+        if let Ok(change) = self.share_screen_unless_stopped(GrantLevel::Control, since) {
+            self.announce_change(change);
         }
     }
 
@@ -1005,10 +1026,9 @@ impl ComputerService {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
         if level != GrantLevel::None {
-            if !cfg!(any(target_os = "macos", windows)) {
+            if !crate::computer::helper::screen::screen_offered_platform() {
                 return Err(AppCommandError::configuration_invalid(
-                    "the entire screen is not offered on Linux; share windows or applications \
-                     instead",
+                    "the entire screen is not offered here; share windows or applications instead",
                 ));
             }
             if !policy.enabled {
@@ -2402,7 +2422,7 @@ pub async fn computer_status_core(
         permissions,
         codeg: codeg_tcc(),
         shared: service.targets.shared(),
-        screen_offered: cfg!(any(target_os = "macos", windows)) && config.screen_enabled,
+        screen_offered: crate::computer::helper::screen::screen_offered_platform() && config.screen_enabled,
     })
 }
 
