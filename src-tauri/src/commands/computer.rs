@@ -1017,7 +1017,8 @@ impl ComputerService {
     /// Share the entire screen, or end its share — as
     /// [`share_unless_stopped`](Self::share_unless_stopped) shares a window,
     /// under the same lock and for the same reasons, and only where it is
-    /// offered: macOS and Windows, with its switch on.
+    /// offered: macOS, Windows, and Linux KDE Plasma in Wayland, with its
+    /// switch on.
     fn share_screen_unless_stopped(
         &self,
         level: GrantLevel,
