@@ -208,6 +208,16 @@ fn driver_environment_with(
                 env.push((key.into(), value));
             }
         }
+        // On KDE Plasma under Wayland the driver's X11 route cannot capture
+        // the screen (XWayland's root answers GetImage with BadMatch) nor
+        // reach Wayland windows; its Wayland backend captures every output
+        // through the compositor and injects input through libei.
+        let kde = lookup("XDG_CURRENT_DESKTOP")
+            .is_some_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("kde")));
+        let wayland = lookup("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if kde && wayland {
+            env.push(("CUA_DRIVER_RS_ENABLE_WAYLAND".into(), "1".into()));
+        }
     }
     env
 }
@@ -810,6 +820,27 @@ mod tests {
     /// private home, and the switches that turn off everything that talks to
     /// the network. Even when every variable the helper might look at is set
     /// to something hostile, only the named pass-throughs are ever read.
+    /// KDE Plasma under Wayland turns the driver's Wayland backend on; any
+    /// other desktop leaves it as it was.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kde_wayland_gets_the_wayland_backend() {
+        let run = Path::new("/run/x");
+        let on = |desktop: &'static str, wayland: Option<&'static str>| {
+            driver_environment_with(run, move |key| match key {
+                "XDG_CURRENT_DESKTOP" => Some(desktop.into()),
+                "WAYLAND_DISPLAY" => wayland.map(Into::into),
+                _ => None,
+            })
+            .iter()
+            .any(|(k, v)| k == "CUA_DRIVER_RS_ENABLE_WAYLAND" && v == "1")
+        };
+        assert!(on("KDE", Some("wayland-1")));
+        assert!(on("ubuntu:KDE", Some("wayland-0")));
+        assert!(!on("KDE", None));
+        assert!(!on("GNOME", Some("wayland-0")));
+    }
+
     #[test]
     fn the_driver_inherits_no_environment() {
         let run = Path::new(if cfg!(windows) { r"C:\run" } else { "/run/x" });

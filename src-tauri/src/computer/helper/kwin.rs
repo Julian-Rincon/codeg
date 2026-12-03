@@ -803,6 +803,8 @@ readAll();
 
     #[zbus::interface(name = "org.codeg.phantom.KWin")]
     impl ReportIface {
+        // zbus would export `Report`; the script calls `report`.
+        #[zbus(name = "report")]
         async fn report(&self, payload: String) {
             self.receiver.report(payload).await;
         }
