@@ -571,7 +571,7 @@ pub fn picture_frame(pixels: (u32, u32), screens: &[Output]) -> Result<(Rect, f6
     }
 }
 
-fn union_rect(screens: &[Output]) -> Option<Rect> {
+pub(crate) fn union_rect(screens: &[Output]) -> Option<Rect> {
     if screens.is_empty() {
         return None;
     }

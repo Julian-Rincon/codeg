@@ -655,12 +655,23 @@ async fn same_screen(geometry: &ScreenGeometry) -> bool {
     #[cfg(all(target_os = "linux", feature = "computer-helper"))]
     {
         const EPS: f64 = 0.01;
+        let fits = |w: f64, h: f64, scale: f64| {
+            (w - geometry.width).abs() < 0.5
+                && (h - geometry.height).abs() < 0.5
+                && (scale - geometry.scale).abs() < EPS
+        };
         match super::kwin::listing().await {
-            Ok(snap) => snap.listing.screens.iter().any(|s| {
-                (s.width - geometry.width).abs() < 0.5
-                    && (s.height - geometry.height).abs() < 0.5
-                    && (s.scale - geometry.scale).abs() < EPS
-            }),
+            Ok(snap) => {
+                let screens = &snap.listing.screens;
+                // One screen, or — as the Wayland capture takes them — the
+                // whole desktop, every screen at one scale.
+                screens.iter().any(|s| fits(s.width, s.height, s.scale))
+                    || screens.first().is_some_and(|first| {
+                        screens.iter().all(|s| (s.scale - first.scale).abs() < EPS)
+                            && super::kwin::union_rect(screens)
+                                .is_some_and(|u| fits(u.width, u.height, first.scale))
+                    })
+            }
             Err(_) => false,
         }
     }
