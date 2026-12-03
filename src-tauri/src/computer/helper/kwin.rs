@@ -929,8 +929,9 @@ mod tests {
             bundle: None,
         };
         let judged = judge(&listing, &me, &Blocklist::new(&[]), real);
-        // Eleven windows listed, one auto-hidden panel not drawn.
-        assert_eq!(judged.len(), listing.windows.len() - 1);
+        // Ten windows listed; not drawn: the auto-hidden panel and
+        // xwaylandvideobridge's fully transparent window.
+        assert_eq!(judged.len(), listing.windows.len() - 2);
         let by = |program: &str| -> Vec<bool> {
             judged
                 .iter()

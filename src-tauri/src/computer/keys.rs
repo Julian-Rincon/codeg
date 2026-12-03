@@ -435,17 +435,18 @@ fn never_chord(chord: &Chord, platform: Platform) -> bool {
                     && m.alt
                     && matches!(key, Key::Delete | Key::Backspace | Key::Tab))
         }
-        // KDE Plasma 6: lock (Super+L, Ctrl+Alt+L), log out (Ctrl+Alt+Delete),
-        // ending the X server (Ctrl+Alt+Backspace); the Overview (Super+W,
-        // Super+Tab); the window switcher (Alt+Tab, Alt+`) which draws every
-        // window at once; KRunner (Super+Space).
+        // Lock (Super+L, Ctrl+Alt+L), log out (Ctrl+Alt+Delete), ending the
+        // X server (Ctrl+Alt+Backspace); and KDE Plasma's Overview (Super+W,
+        // Super+Tab), an effect that draws every window at once and is no
+        // window that could be painted over. The window switcher (Alt+Tab)
+        // stays, as on Windows and macOS: KWin draws it in a window of its
+        // own, which the entire screen paints over.
         Platform::Linux => {
             (m.meta && key == Key::Char('l'))
                 || (m.control
                     && m.alt
                     && matches!(key, Key::Char('l') | Key::Delete | Key::Backspace))
-                || (m.meta && matches!(key, Key::Char('w') | Key::Tab | Key::Space))
-                || (m.alt && matches!(key, Key::Tab | Key::Char('`')))
+                || (m.meta && matches!(key, Key::Char('w') | Key::Tab))
         }
     }
 }
