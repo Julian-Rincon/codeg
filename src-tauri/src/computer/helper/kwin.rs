@@ -430,7 +430,8 @@ pub fn covering(screens: &[Output], windows: &[Judged]) -> Option<Vec<String>> {
     if screens.is_empty() {
         return None;
     }
-    let mut programs: Vec<String> = Vec::new();
+    // Every screen wholly covered by never-shared windows, nothing allowed
+    // on it; otherwise None.
     for screen in screens {
         let frame = Rect {
             x: screen.x,
@@ -438,24 +439,26 @@ pub fn covering(screens: &[Output], windows: &[Judged]) -> Option<Vec<String>> {
             width: screen.width,
             height: screen.height,
         };
-        // Anything allowed on the screen means it is not wholly hidden.
         let any_allowed = windows
             .iter()
             .any(|w| w.window.allowed && rects_overlap(w.window.bounds, frame));
         if any_allowed {
             return None;
         }
-        let mut covers = false;
-        for w in windows.iter().filter(|w| !w.window.allowed) {
-            if rect_covers(w.window.bounds, frame) {
-                covers = true;
-                if !programs.contains(&w.program) {
-                    programs.push(w.program.clone());
-                }
-            }
-        }
+        let covers = windows
+            .iter()
+            .any(|w| !w.window.allowed && rect_covers(w.window.bounds, frame));
         if !covers {
             return None;
+        }
+    }
+    // What is hiding the screens, in window order, each once.
+    let mut programs: Vec<String> = Vec::new();
+    for w in windows.iter().filter(|w| !w.window.allowed) {
+        if screens.iter().any(|s| rect_covers(w.window.bounds, Rect { x: s.x, y: s.y, width: s.width, height: s.height }))
+            && !programs.contains(&w.program)
+        {
+            programs.push(w.program.clone());
         }
     }
     Some(programs)

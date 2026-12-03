@@ -136,7 +136,7 @@ fn data_dir() -> PathBuf {
 
 /// The app's web-service token, from `app_metadata.web_service_token`.
 async fn web_service_token(data_dir: &std::path::Path) -> Option<String> {
-    if let Some(tok) = std::env::var("PHANTOM_COMPU_TOKEN").filter(|t| !t.is_empty()) {
+    if let Some(tok) = std::env::var("PHANTOM_COMPU_TOKEN").ok().filter(|t| !t.is_empty()) {
         return Some(tok);
     }
     // codeg.db (release), codeg-dev.db (debug build).

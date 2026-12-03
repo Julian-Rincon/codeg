@@ -1115,6 +1115,7 @@ mod tests {
             launch_enabled: true,
             clipboard_enabled: true,
             screen_enabled: true,
+            auto_screen_d1: false,
             switched_off: 0,
         };
         cfg.set(on.clone()).await;

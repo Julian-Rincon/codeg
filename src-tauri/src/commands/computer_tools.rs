@@ -677,6 +677,7 @@ mod tests {
             launch_enabled: true,
             clipboard_enabled: true,
             screen_enabled: true,
+            auto_screen_d1: false,
         }
         .into_runtime_config();
         assert!(cfg.launch_enabled);
