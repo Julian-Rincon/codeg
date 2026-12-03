@@ -2341,8 +2341,8 @@ pub struct ComputerStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codeg: Option<CodegTccStatus>,
     pub shared: Vec<SharedWindow>,
-    /// Whether the share picker offers the entire screen: macOS and
-    /// Windows, with its switch on.
+    /// Whether the share picker offers the entire screen (d1): macOS and
+    /// Windows, and Linux KDE Plasma in Wayland, with its switch on.
     pub screen_offered: bool,
 }
 

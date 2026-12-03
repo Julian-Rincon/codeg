@@ -220,7 +220,7 @@ pub fn judge(
             if window.minimized || window.hidden {
                 continue;
             }
-            if !(window.opacity > 0.0) || window.width <= 0.0 || window.height <= 0.0 {
+            if window.opacity <= 0.0 || window.width <= 0.0 || window.height <= 0.0 {
                 continue;
             }
             let on_desktop = window.on_all_desktops
@@ -560,14 +560,9 @@ pub fn picture_frame(pixels: (u32, u32), screens: &[Output]) -> Result<(Rect, f6
         )),
         1 => Ok((unique[0].frame, unique[0].scale)),
         _ => {
-            // Two identical answers are one answer; two different are not.
+            // Two different parts matching is ambiguity, not a guess.
             let first = &unique[0];
-            if unique.iter().all(|c| c.frame == first.frame && c.scale == first.scale) {
-                Ok((first.frame, first.scale))
-            } else if unique
-                .iter()
-                .all(|c| c.frame == first.frame)
-            {
+            if unique.iter().all(|c| c.frame == first.frame) {
                 Ok((first.frame, first.scale))
             } else {
                 Err("a picture matching two alike screens cannot be told which it is of".to_string())
@@ -795,7 +790,7 @@ readAll();
         let _ = conn.release_name(BUS_NAME).await;
         result?;
         let payload = receiver.payload.lock().await.take().ok_or_else(|| err("KWin sent nothing".into()))?;
-        let listing = parse(&payload).map_err(|e| err(e))?;
+        let listing = parse(&payload).map_err(err)?;
         // activeEffects is read alongside; absent reads empty, then any
         // unknown effect is treated as moving.
         let active_effects = listing.active_effects.clone();
