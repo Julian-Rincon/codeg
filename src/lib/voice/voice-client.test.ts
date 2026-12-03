@@ -190,9 +190,9 @@ describe("voiceBaseUrlFor", () => {
   it("desde otra máquina (celular por Tailscale) usa /voice del mismo origen", () => {
     expect(
       voiceBaseUrlFor({
-        hostname: "julian-pc.tail6db58d.ts.net",
-        origin: "https://julian-pc.tail6db58d.ts.net",
+        hostname: "mi-pc.tailnet-ejemplo.ts.net",
+        origin: "https://mi-pc.tailnet-ejemplo.ts.net",
       })
-    ).toBe("https://julian-pc.tail6db58d.ts.net/voice")
+    ).toBe("https://mi-pc.tailnet-ejemplo.ts.net/voice")
   })
 })

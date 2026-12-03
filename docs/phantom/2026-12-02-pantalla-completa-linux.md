@@ -1,7 +1,7 @@
 # Pantalla completa (d1) en Linux KDE Wayland + CLI `phantom-compu`
 
 ## Por qué
-Julian (dueño del PC y de este fork, Phantom) quiere que su agente vea y maneje todo el escritorio
+El dueño del PC y de este fork (Phantom) quiere que su agente vea y maneje todo el escritorio
 (menú de inicio, panel, cualquier ventana) sin compartir ventana por ventana. codeg ya tiene
 "compartir la pantalla entera" (`d1`) pero solo en macOS/Windows; en Linux está apagado
 (`commands/computer.rs` `share_screen_unless_stopped`, `helper/mod.rs` `screen_offered`,
@@ -56,7 +56,7 @@ Julian (dueño del PC y de este fork, Phantom) quiere que su agente vea y maneje
   Alt+Tab switcher, Ctrl+Alt+Del / Meta+L bloqueo, cerrar sesión).
 
 ## Restricciones
-- Trabajar SOLO en el worktree `/home/JulianRincon/Documentos/Proyectos/agent-control-center/wt-pantalla-linux`
+- Trabajar SOLO en el worktree un worktree aparte
   (rama `phantom/pantalla-linux`). No tocar el checkout `codeg/` ni instalar ni reiniciar Phantom
   (`phantom-desktop.service`): reiniciar mata las sesiones.
 - No hacer clics ni escribir en el escritorio real durante el desarrollo; pruebas = tests unitarios con datos
