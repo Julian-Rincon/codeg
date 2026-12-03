@@ -36,7 +36,22 @@ pub async fn computer_loopback_only(
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|c| c.0.ip().is_loopback())
         .unwrap_or(false);
-    if !local {
+    // A loopback peer is not enough: `tailscale serve` (and any reverse
+    // proxy on this machine) hands remote requests to 127.0.0.1, so they
+    // arrive from loopback too. Such a proxy marks what it forwards; a
+    // request carrying any of those marks came from elsewhere.
+    const PROXY_MARKS: [&str; 6] = [
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+        "tailscale-user-login",
+    ];
+    let proxied = PROXY_MARKS
+        .iter()
+        .any(|h| req.headers().contains_key(*h));
+    if !local || proxied {
         return (StatusCode::FORBIDDEN, "computer use is reachable only from this machine").into_response();
     }
     next.run(req).await

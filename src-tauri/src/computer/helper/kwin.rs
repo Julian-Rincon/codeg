@@ -732,7 +732,7 @@ function readAll() {
       resourceClass: String(w.resourceClass || ""), resourceName: String(w.resourceName || ""),
       desktopFile: String(w.desktopFileName || ""),
       x: g.x, y: g.y, width: g.width, height: g.height,
-      kinds: kindsOf(w), minimized: !!w.minimized, hidden: !!(w.hidden || !w.visible),
+      kinds: kindsOf(w), minimized: !!w.minimized, hidden: !!w.hidden,
       deleted: !!w.deleted, opacity: (w.opacity !== undefined ? w.opacity : 1),
       onAllDesktops: !!w.onAllDesktops, desktops: deskIds(w), activities: (w.activities || []).map(String)
     });
@@ -899,6 +899,49 @@ mod tests {
         let judged = judged(vec![window]);
         assert_eq!(judged.len(), 1, "the window is drawn");
         judged[0].window.allowed
+    }
+
+    /// A listing as KWin 6 (Plasma 6.8, two screens) really hands it over,
+    /// read through the script above: braced UUIDs, real window kinds, and
+    /// every window drawn but the auto-hidden panel. Until the script stopped
+    /// reading a `visible` KWin 6 does not have, every window came out hidden
+    /// — and a hidden window is never painted over.
+    #[test]
+    fn a_real_plasma_listing_is_judged() {
+        let listing = parse(include_str!("testdata/kwin_listing_plasma68.json")).unwrap();
+        assert_eq!(listing.screens.len(), 2);
+        let real = |pid: u32| {
+            let exe = match pid {
+                3553 => "/usr/bin/plasmashell",
+                194280 => "/home/someone/.local/lib/phantom-desktop/codeg",
+                134893 => "/opt/brave.com/brave/brave",
+                4023 => "/usr/bin/xwaylandvideobridge",
+                _ => "/usr/bin/some-app",
+            };
+            Process {
+                exe: Some(exe.to_string()),
+                started_at: Some(1),
+            }
+        };
+        let me = SelfIdentity {
+            pid: 194280,
+            exe: None,
+            bundle: None,
+        };
+        let judged = judge(&listing, &me, &Blocklist::new(&[]), real);
+        // Eleven windows listed, one auto-hidden panel not drawn.
+        assert_eq!(judged.len(), listing.windows.len() - 1);
+        let by = |program: &str| -> Vec<bool> {
+            judged
+                .iter()
+                .filter(|j| j.program.contains(program))
+                .map(|j| j.window.allowed)
+                .collect()
+        };
+        assert!(by("codeg").iter().all(|a| !a), "codeg is painted over");
+        assert!(!by("plasmashell").is_empty());
+        assert!(by("plasmashell").iter().all(|a| *a), "panel and desktop shared");
+        assert!(by("brave").iter().all(|a| *a));
     }
 
     #[test]

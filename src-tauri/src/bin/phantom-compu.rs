@@ -127,11 +127,32 @@ fn data_dir() -> PathBuf {
         return PathBuf::from(dir);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    // Phantom's service sets CODEG_DATA_DIR in its EnvironmentFile, which a
+    // terminal never sees: read it from there, as the service does.
+    let env_file = home.join(".config").join("codeg").join("server.env");
+    if let Some(dir) = std::fs::read_to_string(&env_file)
+        .ok()
+        .and_then(|text| data_dir_from_env_file(&text))
+    {
+        return dir;
+    }
     let xdg = std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local").join("share"));
     xdg.join("app.codeg")
+}
+
+/// `CODEG_DATA_DIR` from a systemd EnvironmentFile's text, if it sets one.
+fn data_dir_from_env_file(text: &str) -> Option<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("CODEG_DATA_DIR="))
+        .map(|v| v.trim().trim_matches('"').trim_matches('\''))
+        .filter(|v| !v.is_empty())
+        .last()
+        .map(PathBuf::from)
 }
 
 /// The app's web-service token, from `app_metadata.web_service_token`.
@@ -345,6 +366,20 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_service_env_file_names_the_data_dir() {
+        let text = "# comment\nCODEG_HOST=127.0.0.1\nCODEG_DATA_DIR=/home/x/.local/share/codeg\n";
+        assert_eq!(
+            data_dir_from_env_file(text),
+            Some(PathBuf::from("/home/x/.local/share/codeg"))
+        );
+        assert_eq!(data_dir_from_env_file("#CODEG_DATA_DIR=/a\nOTHER=1\n"), None);
+        assert_eq!(
+            data_dir_from_env_file("CODEG_DATA_DIR=\"/q\"\n"),
+            Some(PathBuf::from("/q"))
+        );
     }
 
     #[test]
