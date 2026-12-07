@@ -5,6 +5,7 @@ import type {
   ConnectionStoreApi,
 } from "@/contexts/acp-connections-context"
 import { useTabStore, type TabItem } from "@/stores/tab-store"
+import { EMPTY_ATTENTION_INDEX } from "@/lib/conversation-attention"
 
 const h = vi.hoisted(() => ({ store: null as unknown }))
 
@@ -41,6 +42,8 @@ function makeFakeStore() {
     getConnectError: () => undefined,
     getActiveKey: () => null,
     subscribeActiveKey: () => () => {},
+    getAttention: () => EMPTY_ATTENTION_INDEX,
+    subscribeAttention: () => () => {},
   } satisfies ConnectionStoreApi
   return {
     api,
