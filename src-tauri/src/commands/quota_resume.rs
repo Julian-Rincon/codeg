@@ -540,7 +540,13 @@ pub async fn schedule_core(
     // in which case the recorded limit hit is the fallback.
     let claude = crate::commands::usage_meter::claude_usage_effective().await;
     let limits = model_limits::load_all(conn).await;
-    let limit_resets_at = limits.get(&wire).and_then(|l| l.resets_at);
+    let limit_resets_at = model_limits::account_limit(&limits, &wire)
+        .or_else(|| {
+            model_limits::agent_entries(&limits, &wire)
+                .into_iter()
+                .max_by_key(|l| l.hit_at)
+        })
+        .and_then(|l| l.resets_at);
 
     let entry = QuotaResumeEntry {
         id: new_id(),
@@ -552,14 +558,44 @@ pub async fn schedule_core(
         attempts: 0,
         created_at: now,
     };
+    store_pending(conn, entry).await
+}
 
+/// Schedule a resume for `conversation_id` at an explicit instant — the soonest
+/// reset across every agent, used when nothing is left to hand the work to (the
+/// agent's own reset could be hours later than another agent's). `at` is the
+/// reset itself; the same grace buffer as [`pick_resume_at`] is added.
+pub async fn schedule_at_core(
+    conn: &DatabaseConnection,
+    connection_id: String,
+    conversation_id: i32,
+    agent_type: AgentType,
+    at: DateTime<Utc>,
+) -> Result<QuotaResumeScheduled, AppCommandError> {
+    let entry = QuotaResumeEntry {
+        id: new_id(),
+        connection_id,
+        conversation_id,
+        agent_type: agent_type.as_wire().into_owned(),
+        resume_at: at + RESET_BUFFER,
+        status: ResumeStatus::Pending,
+        attempts: 0,
+        created_at: Utc::now(),
+    };
+    store_pending(conn, entry).await
+}
+
+async fn store_pending(
+    conn: &DatabaseConnection,
+    entry: QuotaResumeEntry,
+) -> Result<QuotaResumeScheduled, AppCommandError> {
     let mut entries = load_entries(conn).await;
     upsert_pending(&mut entries, entry.clone());
     save_entries(conn, &entries).await?;
 
     tracing::info!(
-        conversation_id,
-        agent = %wire,
+        conversation_id = entry.conversation_id,
+        agent = %entry.agent_type,
         resume_at = %entry.resume_at,
         "[quota_resume] scheduled an automatic resume"
     );
@@ -1398,5 +1434,25 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.starts_with("qr-"), "{a}");
         assert_eq!(a.len(), "qr-".len() + 12);
+    }
+
+    #[tokio::test]
+    async fn schedule_at_core_fires_at_the_given_instant_plus_the_grace_buffer() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let at = Utc::now() + chrono::Duration::hours(3);
+        let scheduled = schedule_at_core(&db.conn, "conn-1".to_string(), 7, AgentType::OpenCode, at)
+            .await
+            .expect("schedule");
+        assert_eq!(scheduled.resume_at, at + RESET_BUFFER);
+        let rows = list_core(&db.conn).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].conversation_id, 7);
+        assert_eq!(rows[0].agent_type, "open_code");
+        assert_eq!(rows[0].status, ResumeStatus::Pending);
+        // The same conversation again replaces the pending entry.
+        schedule_at_core(&db.conn, "conn-1".to_string(), 7, AgentType::OpenCode, at)
+            .await
+            .expect("again");
+        assert_eq!(list_core(&db.conn).await.unwrap().len(), 1);
     }
 }
