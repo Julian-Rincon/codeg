@@ -151,7 +151,7 @@ fn data_dir_from_env_file(text: &str) -> Option<PathBuf> {
         .filter_map(|l| l.strip_prefix("CODEG_DATA_DIR="))
         .map(|v| v.trim().trim_matches('"').trim_matches('\''))
         .filter(|v| !v.is_empty())
-        .last()
+        .next_back()
         .map(PathBuf::from)
 }
 
