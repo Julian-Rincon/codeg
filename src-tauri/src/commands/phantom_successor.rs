@@ -227,7 +227,7 @@ fn select_candidates<'a>(
         .filter(|m| !m.model.is_empty() && m.model != "default")
         .filter(|m| m.available != Some(false))
         .filter(|m| !m.limited)
-        .filter(|m| !blocked.iter().any(|b| *b == m.agent_type))
+        .filter(|m| !blocked.contains(&m.agent_type))
         .filter(|m| {
             !(m.agent_type == agent_wire
                 && failing_model
