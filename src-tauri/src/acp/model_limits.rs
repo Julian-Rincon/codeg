@@ -127,6 +127,12 @@ pub fn init(conn: DatabaseConnection) {
 const QUOTA_PATTERNS: &[&str] = &[
     "session limit",
     "usage limit",
+    "5-hour limit",
+    "5 hour limit",
+    "weekly limit",
+    "7-day limit",
+    "7 day limit",
+    "hit your limit",
     "rate limit",
     "rate_limit",
     "quota",
@@ -147,6 +153,12 @@ const QUOTA_PATTERNS: &[&str] = &[
 const EXHAUSTED_PATTERNS: &[&str] = &[
     "session limit",
     "usage limit",
+    "5-hour limit",
+    "5 hour limit",
+    "weekly limit",
+    "7-day limit",
+    "7 day limit",
+    "hit your limit",
     "quota",
     "insufficient_quota",
     "out of credits",
@@ -160,22 +172,45 @@ const EXHAUSTED_PATTERNS: &[&str] = &[
 /// see the module doc and the type's own docs for why that is the safer
 /// default (a model-scoped false-Account would silently take every agent
 /// model out of rotation).
-const ACCOUNT_SCOPE_PATTERNS: &[&str] = &["session limit", "usage limit", "plan limit"];
+const ACCOUNT_SCOPE_PATTERNS: &[&str] = &[
+    "session limit",
+    "usage limit",
+    "plan limit",
+    "5-hour limit",
+    "5 hour limit",
+    "weekly limit",
+    "7-day limit",
+    "7 day limit",
+    "hit your limit",
+];
+
+/// Agents whose quota is one subscription window shared by every model
+/// (Claude's 5 h / weekly windows, the ChatGPT plan behind Codex). For them an
+/// exhausted-quota message is account-wide even without the "session limit"
+/// wording; OpenCode & co. only borrow a provider key, so they stay
+/// model-scoped.
+fn quota_is_account_wide(agent_type: AgentType) -> bool {
+    matches!(agent_type, AgentType::ClaudeCode | AgentType::Codex)
+}
 
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {
     let lower = haystack.to_lowercase();
     needles.iter().any(|n| lower.contains(n))
 }
 
-fn classify_scope(text: &str) -> LimitScope {
-    if contains_any(text, ACCOUNT_SCOPE_PATTERNS) {
+fn classify_scope(agent_type: AgentType, text: &str) -> LimitScope {
+    if contains_any(text, ACCOUNT_SCOPE_PATTERNS)
+        // A transient throttle ("rate limit", "429") clears in seconds and is
+        // never promoted; only a spent quota is.
+        || (quota_is_account_wide(agent_type) && contains_any(text, EXHAUSTED_PATTERNS))
+    {
         LimitScope::Account
     } else {
         LimitScope::Model
     }
 }
 
-fn detect_from_failure(record: &SessionFailureRecord) -> Option<LimitHit> {
+fn detect_from_failure(agent_type: AgentType, record: &SessionFailureRecord) -> Option<LimitHit> {
     if record.category != "limit" {
         return None;
     }
@@ -187,7 +222,7 @@ fn detect_from_failure(record: &SessionFailureRecord) -> Option<LimitHit> {
     if record.severity == "warning" && !contains_any(&combined, EXHAUSTED_PATTERNS) {
         return None;
     }
-    let scope = classify_scope(&combined);
+    let scope = classify_scope(agent_type, &combined);
     let (resets_hint, resets_at) = parse_reset_hint(&combined);
     let message = if record.title.trim().is_empty() {
         combined.trim().to_string()
@@ -202,12 +237,16 @@ fn detect_from_failure(record: &SessionFailureRecord) -> Option<LimitHit> {
     })
 }
 
-fn detect_from_text(message: &str, details: Option<&str>) -> Option<LimitHit> {
+fn detect_from_text(
+    agent_type: AgentType,
+    message: &str,
+    details: Option<&str>,
+) -> Option<LimitHit> {
     let combined = format!("{message} {}", details.unwrap_or_default());
     if !contains_any(&combined, QUOTA_PATTERNS) {
         return None;
     }
-    let scope = classify_scope(&combined);
+    let scope = classify_scope(agent_type, &combined);
     let (resets_hint, resets_at) = parse_reset_hint(&combined);
     Some(LimitHit {
         scope,
@@ -217,10 +256,9 @@ fn detect_from_text(message: &str, details: Option<&str>) -> Option<LimitHit> {
     })
 }
 
-/// Inspect one ACP event for a quota/usage-limit signal. `agent_type` is not
-/// read (detection is purely text-based) but is accepted — and logged when a
-/// hit is found — so a caller never has to thread agent identity through a
-/// second call just for observability.
+/// Inspect one ACP event for a quota/usage-limit signal. Detection is
+/// text-based; `agent_type` only decides the *scope* of a spent quota (see
+/// [`quota_is_account_wide`]) and is logged when a hit is found.
 ///
 /// Checks, in order: a JetBrains AIR `SessionFailure` whose `category` is
 /// `"limit"` (any `severity: "error"`; `severity: "warning"` only when the
@@ -231,10 +269,10 @@ fn detect_from_text(message: &str, details: Option<&str>) -> Option<LimitHit> {
 /// banner is by definition not a spent quota.
 pub fn detect_limit(agent_type: AgentType, event: &AcpEvent) -> Option<LimitHit> {
     let hit = match event {
-        AcpEvent::SessionFailure { record } => detect_from_failure(record),
+        AcpEvent::SessionFailure { record } => detect_from_failure(agent_type, record),
         AcpEvent::Error {
             message, details, ..
-        } => detect_from_text(message, details.as_deref()),
+        } => detect_from_text(agent_type, message, details.as_deref()),
         _ => None,
     }?;
     tracing::info!(
@@ -543,7 +581,83 @@ mod tests {
             "insufficient_quota: You exceeded your current quota, check your plan and billing details.",
             None,
         );
+        // A plain provider key (OpenCode) only loses the model it was using...
+        let hit = detect_limit(AgentType::OpenCode, &ev).expect("detected");
+        assert_eq!(hit.scope, LimitScope::Model);
+        // ...but Codex's quota belongs to the whole ChatGPT account.
         let hit = detect_limit(AgentType::Codex, &ev).expect("detected");
+        assert_eq!(hit.scope, LimitScope::Account);
+    }
+
+    // ─── scope: Claude/Codex windows are account-wide (the 6 Dec incident) ──
+
+    #[test]
+    fn claude_five_hour_limit_text_is_account_scope() {
+        // Verbatim from the incident: this used to land as `Model` (so a single
+        // Opus entry "limited" Claude) and did not even match QUOTA_PATTERNS.
+        let ev = error_event(
+            "You've hit your 5-hour limit · resets 5pm (America/Bogota)",
+            None,
+        );
+        let hit = detect_limit(AgentType::ClaudeCode, &ev).expect("detected");
+        assert_eq!(hit.scope, LimitScope::Account);
+        assert_eq!(
+            hit.resets_hint.as_deref(),
+            Some("resets 5pm (America/Bogota)")
+        );
+    }
+
+    #[test]
+    fn claude_weekly_and_seven_day_limits_are_account_scope() {
+        for text in [
+            "You've hit your weekly limit · resets Mon 9am",
+            "Claude usage: you have reached your 7-day limit",
+            "You've hit your limit · resets 3am",
+        ] {
+            let ev = error_event(text, None);
+            let hit = detect_limit(AgentType::ClaudeCode, &ev)
+                .unwrap_or_else(|| panic!("not detected: {text}"));
+            assert_eq!(hit.scope, LimitScope::Account, "{text}");
+        }
+    }
+
+    #[test]
+    fn session_failure_with_a_five_hour_limit_is_account_scope() {
+        let ev = failure(
+            "limit",
+            "error",
+            "You've hit your 5-hour limit",
+            Some("resets 5pm (America/Bogota)"),
+        );
+        let hit = detect_limit(AgentType::ClaudeCode, &ev).expect("detected");
+        assert_eq!(hit.scope, LimitScope::Account);
+    }
+
+    #[test]
+    fn a_warning_that_says_the_five_hour_limit_is_hit_is_promoted() {
+        let ev = failure("limit", "warning", "You've hit your 5-hour limit", None);
+        assert!(detect_limit(AgentType::ClaudeCode, &ev).is_some());
+    }
+
+    #[test]
+    fn any_exhausted_quota_on_claude_or_codex_is_account_scope() {
+        let ev = error_event("You exceeded your current quota", None);
+        for agent in [AgentType::ClaudeCode, AgentType::Codex] {
+            let hit = detect_limit(agent, &ev).expect("detected");
+            assert_eq!(hit.scope, LimitScope::Account, "{agent:?}");
+        }
+        // The same words on an agent that only borrows a provider key stay
+        // model-scoped.
+        let hit = detect_limit(AgentType::OpenCode, &ev).expect("detected");
+        assert_eq!(hit.scope, LimitScope::Model);
+    }
+
+    #[test]
+    fn a_transient_rate_limit_is_not_promoted_to_account_scope() {
+        // A throttle clears in seconds; treating it as the whole account being
+        // out would blackhole Claude for the default 5 h window.
+        let ev = error_event("429 Too Many Requests: rate limit, retry in a moment", None);
+        let hit = detect_limit(AgentType::ClaudeCode, &ev).expect("detected");
         assert_eq!(hit.scope, LimitScope::Model);
     }
 
