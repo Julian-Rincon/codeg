@@ -1915,6 +1915,7 @@ mod async_relay_dedup_tests {
             seq: 2,
             connection_id: "conn".into(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "S1".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude".into(),
