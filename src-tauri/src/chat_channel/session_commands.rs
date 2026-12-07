@@ -1567,10 +1567,28 @@ fn failover_offers() -> &'static std::sync::Mutex<(u64, std::collections::HashMa
 
 const FAILOVER_OFFER_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
+/// What to do about a conversation whose agent just ran out of tokens.
+pub enum FailoverProposal {
+    /// A successor exists: the buttons to offer (or follow, in automatic mode),
+    /// plus when the soonest recorded limit lifts (for the relay-cap fallback).
+    Offer {
+        message: InteractiveMessage,
+        earliest_reset: Option<chrono::DateTime<chrono::Utc>>,
+    },
+    /// Nothing to do: an offer for this conversation is already pending, or the
+    /// successor could not be computed.
+    Skip,
+    /// No agent can take the conversation (all out of quota): wait, once, for
+    /// `earliest_reset`.
+    NoSuccessor {
+        earliest_reset: Option<chrono::DateTime<chrono::Utc>>,
+    },
+}
+
 /// Build the offer message for a conversation whose agent just ran out of
 /// tokens: the best measured successor (and runner-up) from
-/// `phantom_successor_core`, as buttons. `None` when there is no successor
-/// or an offer for this conversation is already pending.
+/// `phantom_successor_core`, as buttons. [`FailoverProposal::NoSuccessor`]
+/// when there is none — the caller must then say so instead of staying silent.
 pub async fn failover_offer_message(
     db: &DatabaseConnection,
     channel_id: i32,
@@ -1579,27 +1597,71 @@ pub async fn failover_offer_message(
     agent_type: AgentType,
     hit: &crate::acp::model_limits::LimitHit,
     lang: Lang,
-) -> Option<InteractiveMessage> {
+) -> FailoverProposal {
     {
-        let guard = failover_offers().lock().ok()?;
+        let Ok(guard) = failover_offers().lock() else {
+            return FailoverProposal::Skip;
+        };
         if guard.1.values().any(|o| {
             o.source_conversation_id == source_conversation_id
                 && o.created_at.elapsed() < FAILOVER_OFFER_TTL
         }) {
-            return None;
+            return FailoverProposal::Skip;
         }
     }
-    let response = crate::commands::phantom_successor::phantom_successor_core(
+    // The model that failed, so the successor never lands on it again (an
+    // account limit rules out the whole agent regardless).
+    let failing_model = conversation::Entity::find_by_id(source_conversation_id)
+        .one(db)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|c| c.model);
+    let Ok(response) = crate::commands::phantom_successor::phantom_successor_core(
         db,
         agent_type,
-        None,
+        failing_model.as_deref(),
         Some(source_conversation_id),
     )
     .await
-    .ok()?;
-    let successor = response.successor?;
+    else {
+        return FailoverProposal::Skip;
+    };
+    let earliest_reset = response.earliest_reset.or(hit.resets_at);
+    let Some(successor) = response.successor else {
+        return FailoverProposal::NoSuccessor { earliest_reset };
+    };
+    let Some(message) = build_failover_offer(
+        channel_id,
+        sender_id,
+        source_conversation_id,
+        agent_type,
+        hit,
+        lang,
+        successor,
+        response.runner_up,
+    ) else {
+        return FailoverProposal::Skip;
+    };
+    FailoverProposal::Offer {
+        message,
+        earliest_reset,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_failover_offer(
+    channel_id: i32,
+    sender_id: &str,
+    source_conversation_id: i32,
+    agent_type: AgentType,
+    hit: &crate::acp::model_limits::LimitHit,
+    lang: Lang,
+    successor: crate::models::phantom::PhantomSuccessorCandidate,
+    runner_up: Option<crate::models::phantom::PhantomSuccessorCandidate>,
+) -> Option<InteractiveMessage> {
     let primary_agent = parse_agent_type(&successor.agent_type)?;
-    let alternative = response.runner_up.as_ref().and_then(|r| {
+    let alternative = runner_up.as_ref().and_then(|r| {
         parse_agent_type(&r.agent_type).map(|a| (a, r.model.clone(), r.reason.clone()))
     });
 
