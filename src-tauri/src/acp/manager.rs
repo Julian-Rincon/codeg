@@ -91,7 +91,7 @@ fn kill_tree_pass(pid: u32, signal: &str) -> KillPass {
         signal: signal.to_string(),
         ..Default::default()
     };
-    match kill_tree::blocking::kill_tree_with_config(pid, &config) {
+    match crate::process_tree::blocking::kill_tree_with_config(pid, &config) {
         Ok(outputs) => outputs
             .iter()
             .find_map(|o| match o {
@@ -1728,6 +1728,36 @@ impl ConnectionManager {
         .await
     }
 
+    /// [`Self::send_prompt_linked_with_suffix`] under `client_message_id`:
+    /// the personal agent's first round of a dispatched session, whose
+    /// `UserMessage` it knows its own turn by (`personal_agent::guide`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_prompt_linked_with_suffix_as(
+        &self,
+        db: &AppDatabase,
+        conn_id: &str,
+        blocks: Vec<PromptInputBlock>,
+        folder_id: Option<i32>,
+        conversation_id: Option<i32>,
+        internal_suffix: Vec<PromptInputBlock>,
+        client_message_id: String,
+    ) -> Result<Option<i32>, AcpError> {
+        self.send_prompt_linked_full(
+            db,
+            conn_id,
+            blocks,
+            folder_id,
+            conversation_id,
+            None,
+            Some(client_message_id),
+            internal_suffix,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn send_prompt_linked_full(
         &self,
@@ -2754,6 +2784,53 @@ impl ConnectionManager {
     pub async fn cancel(&self, db: &DatabaseConnection, conn_id: &str) -> Result<(), AcpError> {
         self.send_cancel(db, conn_id, ConnectionCommand::Cancel)
             .await
+    }
+
+    /// Stop the running turn so another prompt can follow it straight away
+    /// (a work task's guidance, see `work_task::engine::guide`). The same
+    /// `Cancel` as [`Self::cancel`], minus its eager `Cancelled` write on the
+    /// conversation row: the session is not being stopped, the next prompt
+    /// marks it `InProgress` again, and that write — landing after it — would
+    /// leave a running session shown as stopped.
+    pub async fn interrupt_turn(&self, conn_id: &str) -> Result<(), AcpError> {
+        let cmd_tx = {
+            let connections = self.connections.lock().await;
+            connections
+                .get(conn_id)
+                .ok_or_else(|| AcpError::ConnectionNotFound(conn_id.into()))?
+                .cmd_tx
+                .clone()
+        };
+        cmd_tx
+            .send(ConnectionCommand::Cancel)
+            .await
+            .map_err(|_| AcpError::ProcessExited)
+    }
+
+    /// [`Self::interrupt_turn`] for one turn only: the turn whose
+    /// `SessionState.turns_completed` is `expect_turns_completed`, as the
+    /// connection sees it when it takes the command. A turn that ended
+    /// meanwhile is not stopped, nor the one after it; one that is stopped
+    /// shows in `SessionState.cancel_applied_for_turn`.
+    pub async fn interrupt_turn_if(
+        &self,
+        conn_id: &str,
+        expect_turns_completed: u64,
+    ) -> Result<(), AcpError> {
+        let cmd_tx = {
+            let connections = self.connections.lock().await;
+            connections
+                .get(conn_id)
+                .ok_or_else(|| AcpError::ConnectionNotFound(conn_id.into()))?
+                .cmd_tx
+                .clone()
+        };
+        cmd_tx
+            .send(ConnectionCommand::CancelTurn {
+                expect_turns_completed,
+            })
+            .await
+            .map_err(|_| AcpError::ProcessExited)
     }
 
     /// Queue `command` — [`ConnectionCommand::Cancel`] or
@@ -3999,7 +4076,7 @@ impl ConnectionManager {
                 if pid == 0 {
                     continue;
                 }
-                match kill_tree::blocking::kill_tree(pid) {
+                match crate::process_tree::blocking::kill_tree(pid) {
                     Ok(_) => {
                         tracing::info!(
                             "[ACP] disconnect_all backstop killed process tree pid={pid}"
@@ -6774,7 +6851,7 @@ mod tests {
         }
         // Bail-out path still reaps the tree, so a failing test can't leave a
         // `sleep` behind for 30s.
-        let _ = kill_tree::blocking::kill_tree(child.id());
+        let _ = crate::process_tree::blocking::kill_tree(child.id());
         let _ = child.wait();
         panic!("grandchild never recorded its pid");
     }
@@ -6899,7 +6976,7 @@ mod tests {
             "backstop killed a tree whose pid the driver had already cleared"
         );
 
-        let _ = kill_tree::blocking::kill_tree(child.id());
+        let _ = crate::process_tree::blocking::kill_tree(child.id());
         let _ = child.wait();
     }
 
@@ -7155,7 +7232,7 @@ mod tests {
             signal: "SIGKILL".to_string(),
             ..Default::default()
         };
-        let _ = kill_tree::blocking::kill_tree_with_config(child.id(), &config);
+        let _ = crate::process_tree::blocking::kill_tree_with_config(child.id(), &config);
         let _ = child.wait();
         panic!("grandchild never recorded its pid");
     }
@@ -11987,6 +12064,7 @@ mod tests {
             s.turns_completed
         };
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),

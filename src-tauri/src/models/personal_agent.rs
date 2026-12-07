@@ -311,6 +311,24 @@ pub struct TimelineRow {
     pub seen_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// A reply laid out by step: the rows written while its turn ran say
+    /// where (`turn_at`). `false` on a reply from before, and on every other
+    /// row.
+    pub ordered: bool,
+    /// Where it was written in a turn that was running: that turn's reply
+    /// row and the step it was on. `None` outside one, and on rows from
+    /// before.
+    pub turn_at: Option<TurnAt>,
+}
+
+/// Where a row was written in a running turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnAt {
+    /// The turn's reply row.
+    pub reply: i32,
+    /// The step the turn was on: a text with this ordinal was written
+    /// before the row, a step after it comes after.
+    pub n: u32,
 }
 
 /// One page of the timeline, newest last.
@@ -527,8 +545,9 @@ pub struct DispatchInfo {
     /// How many of its work's questions and plan approvals its assistant
     /// answered for the owner (7.3.1).
     pub answered_for_you: u32,
-    /// What done looks like, as its assistant wrote it (7.5).
-    pub done_when: Option<String>,
+    /// What it was handed: the owner's words, the notes, the version and
+    /// how far its work has it.
+    pub handoff: Option<serde_json::Value>,
     /// Its latest round of acceptance, when it has one (7.5).
     pub acceptance: Option<AcceptanceInfo>,
     /// For a check codeg sent out: the dispatch it checks, and which round.

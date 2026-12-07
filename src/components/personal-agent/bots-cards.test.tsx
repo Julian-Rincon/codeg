@@ -21,7 +21,6 @@ vi.mock("@/lib/api", () => api)
 vi.mock("@/contexts/personal-agent-context", () => ({
   useBotId: () => 7,
   usePersonalAgent: () => ({
-    liveReplies: new Map(),
     dispatchById: new Map(),
     quoted: new Map(),
     requestQuoted: () => {},
@@ -236,7 +235,7 @@ describe("the card about work assistants made", () => {
       expect(api.personalAgentNoticeAct).toHaveBeenLastCalledWith(12, "undo", 7)
     )
     // [Open] goes to its conversation.
-    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: "Open its chat" })[0])
     expect(usePersonalAgentUi.getState().viewBot).toBe(1)
   })
 

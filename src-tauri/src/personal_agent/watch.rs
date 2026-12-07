@@ -920,7 +920,7 @@ impl EngineHost {
         }
     }
 
-    async fn assistants_set_up(&self) -> bool {
+    pub(super) async fn assistants_set_up(&self) -> bool {
         svc::primary_bot(&self.db.conn)
             .await
             .ok()
@@ -1515,6 +1515,7 @@ impl PersonalAgentEngine {
         row.segment_id = self.state.lock().await.connection_segment;
         row.data = Some(data);
         row.dispatch_id = w.dispatch_id;
+        self.place_in_turn_on(bot, &mut row).await;
         let made = svc::create_notice_with_row(
             &self.db.conn,
             bot,
@@ -2014,7 +2015,7 @@ fn event_summary(
     // What codeg does about it is said after the facts (`hint.note`).
     let handled = hint.note.is_some();
     let whose = match (dispatch, w.work_task_id) {
-        (Some(d), _) => format!(" (dispatch #{} \"{}\")", d.id, d.title),
+        (Some(d), _) => format!(" (dispatch d{} \"{}\")", d.id, d.title),
         (None, Some(task)) => format!(" (board task #{task})"),
         _ => String::new(),
     };

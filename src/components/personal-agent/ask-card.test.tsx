@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import enMessages from "@/i18n/messages/en.json"
 import type { TimelineRow } from "@/lib/types"
+import { usePersonalAgentActivity } from "@/stores/personal-agent-activity-store"
 
 const api = vi.hoisted(() => ({
   personalAgentAskAnswer: vi.fn(),
@@ -27,7 +28,6 @@ vi.mock("sonner", () => ({ toast }))
 vi.mock("@/contexts/personal-agent-context", () => ({
   useBotId: () => null,
   usePersonalAgent: () => ({
-    liveReplies: new Map(),
     dispatchById: new Map(),
     quoted: new Map(),
     requestQuoted: () => {},
@@ -131,6 +131,7 @@ function draw(row: TimelineRow, readOnly = false) {
 
 afterEach(() => {
   cleanup()
+  usePersonalAgentActivity.setState({ reads: {} })
   api.personalAgentAskAnswer.mockReset()
   toast.info.mockReset()
   toast.error.mockReset()
@@ -191,17 +192,19 @@ describe("AskCard", () => {
       container.querySelector("[data-pa-ask]")?.getAttribute("data-pa-ask")
     ).toBe("asking")
     expect(screen.queryByRole("button", { name: /submit/i })).toBeNull()
-    expect(screen.getByRole("button", { name: "Open session" })).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "View the work session" })
+    ).toBeTruthy()
     // The work its head, the way to its session on the last band.
     expect(container.querySelector('[data-pa-work="head"]')).not.toBeNull()
     expect(
       screen
-        .getByRole("button", { name: "Open session" })
+        .getByRole("button", { name: "View the work session" })
         .closest("[data-pa-sheet-actions]")
     ).not.toBeNull()
     // A card of its own: no bubble round it.
     const card = screen
-      .getByRole("button", { name: "Open session" })
+      .getByRole("button", { name: "View the work session" })
       .closest("[data-pa-card-message]")!
     expect(card).not.toBeNull()
     expect(card.closest(".pa-agent-bubble")).toBeNull()
@@ -241,6 +244,25 @@ describe("AskCard", () => {
         },
       })
     )
+  })
+
+  it("folds what a forwarded question asks once its row is ignored", () => {
+    usePersonalAgentActivity.setState({
+      reads: {
+        primary: {
+          bot: null,
+          at: 1,
+          view: { capabilities: ["card_ignore"], ignored_cards: [40] } as never,
+        },
+      },
+    })
+    draw(ask({ state: "forwarded", forward_reason: "assistant" }))
+    // Where it stands still says so; what it asks is a click away.
+    expect(screen.getByText("Waiting for your answer")).toBeTruthy()
+    expect(screen.queryByText("the plan")).toBeNull()
+    const fold = screen.getByRole("button", { name: "Ignored" })
+    fireEvent.click(fold)
+    expect(screen.getByText("the plan")).toBeTruthy()
   })
 
   it("tells the owner when someone answered first", async () => {
@@ -295,7 +317,9 @@ describe("AskCard", () => {
     )
     expect(screen.getByText("Aide answered for you: Approach: A")).toBeTruthy()
     expect(screen.getByText("Why: You said “use A” in #58")).toBeTruthy()
-    expect(screen.queryByRole("button", { name: "Open session" })).toBeNull()
+    expect(
+      screen.queryByRole("button", { name: "View the work session" })
+    ).toBeNull()
   })
 
   it("reads an owner's answer in the session, a plan sent back, a withdrawal", () => {

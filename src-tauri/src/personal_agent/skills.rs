@@ -541,6 +541,7 @@ impl PersonalAgentEngine {
                     .clone()
                     .filter(|_| done.not_aside.contains(&f.path)),
             }));
+            self.place_in_turn_on(bot, &mut row).await;
             let made = svc::create_notice_with_row(
                 &self.db.conn,
                 bot,
@@ -1173,6 +1174,13 @@ mod tests {
             replaces_id: None,
             replaces_run_seq: None,
             replaced_by: None,
+            bundle_version: Some(1),
+            delivered_version: Some(1),
+            sending_version: None,
+            sending_op: None,
+            sending_run_seq: None,
+            send_failed_version: None,
+            notes: None,
         }
     }
 

@@ -467,7 +467,8 @@ impl PersonalAgentEngine {
                 origin_batch_id: None,
                 on_done: None,
                 lineage: svc::Lineage::default(),
-                done_when: None,
+                notes: None,
+                sources: Vec::new(),
                 pr_fix: None,
                 is_check: true,
             },
@@ -538,6 +539,7 @@ impl PersonalAgentEngine {
         row.segment_id = self.state.lock().await.connection_segment;
         row.data = Some(data);
         let prefs = self.prefs().await;
+        self.place_in_turn_on(check.bot_id, &mut row).await;
         let made = svc::create_notice_with_row(
             &self.db.conn,
             check.bot_id,
@@ -814,7 +816,7 @@ impl PersonalAgentEngine {
         };
         let mut summary = format!(
             "At the owner's request codeg checked {what} of conversation \
-             codeg://session/{} (dispatch #{}, card #{}): {found}.",
+             codeg://session/{} (dispatch d{}, card #{}): {found}.",
             check.conversation_id,
             check.dispatch_id.unwrap_or(0),
             check.notice_id.unwrap_or(0),

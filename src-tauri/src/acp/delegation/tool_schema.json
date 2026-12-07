@@ -1510,13 +1510,12 @@
   },
   {
     "name": "dispatch",
-    "description": "Do a piece of work yourself: codeg opens a work session for it. ASYNCHRONOUS: returns at once with the dispatch id; progress reaches you later as events, and codeg puts a result card on the owner's timeline without waiting for you. Three modes: `task` — a kanban task in the project's own worktree, which lands as the board's settings say: merged on its own when the project has auto-merge on, by the owner otherwise (use it for any code change); `chat` — a chat conversation outside any project (research, writing, analysis); `session` — a conversation in the project's CURRENT checkout, for reading and investigating, or an in-place change the owner explicitly asked for. `task` and `session` need `project_id`. It runs on what you work with (the agent and options set for you), frozen at dispatch. Write `prompt` so the session can work without seeing this conversation. For work another assistant should do, hand it to them with `bot_message` instead. The answer tells you when work of yours is already running on the same branch of that project: more work on the same PR goes to `dispatch_followup` on that dispatch instead. When the owner asked to confirm dispatches first (their preferences say which), the dispatch goes to them as a card holding exactly this content, and runs once they confirm; the answer says so, and you hear how they answered — do not dispatch it again meanwhile.",
+    "description": "Start a work session; returns its id at once, results come as events. task: board task in the project's worktree (code changes); chat: no project; session: the project's checkout (reading, or in-place changes the owner asked for). What to do is the owner's own words, handed over through `sources` as they wrote them; you decide only how it runs. If it needs the owner's confirmation the answer says so; do not re-dispatch. Work for another assistant goes to bot_message; more for a dispatch of yours goes to dispatch_followup.",
     "inputSchema": {
       "type": "object",
       "required": [
         "mode",
-        "title",
-        "prompt"
+        "title"
       ],
       "properties": {
         "mode": {
@@ -1533,10 +1532,17 @@
           "maxLength": 120,
           "description": "A short title the owner sees on the card."
         },
-        "prompt": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The inputs it comes from (#83, m4, e12): every owner message it rests on, including earlier ones the owner's words point back to (with their screenshots). Their words reach the work as they wrote them; `for` is added if missing."
+        },
+        "notes": {
           "type": "string",
-          "maxLength": 20000,
-          "description": "The complete instructions for the work session."
+          "maxLength": 2000,
+          "description": "Your understanding or suggestions, marked as yours, never as the owner's words. With no input to answer to (taken up on your own), what you take up."
         },
         "project_id": {
           "type": "integer",
@@ -1554,11 +1560,6 @@
           "type": "string",
           "maxLength": 2000,
           "description": "What you should do once it finishes, e.g. 'remind the owner to release after the review passes'. Handed back to you with the completion event."
-        },
-        "done_when": {
-          "type": "string",
-          "maxLength": 4000,
-          "description": "What done looks like, criterion by criterion — e.g. '1. a cold start no longer shows a blank screen; 2. the existing tests pass; 3. the public API is unchanged'. The owner sees it on the dispatch card. For code work (task) codeg checks the result against it in a separate read-only session, and you accept it with acceptance_decide; it also guides how you answer the work session's questions. Write it in the owner's language."
         },
         "replaces": {
           "type": "integer",
@@ -1581,22 +1582,28 @@
   },
   {
     "name": "dispatch_followup",
-    "description": "Continue a dispatch. For a task in review: send `message` with an `intent` (revise / continue / question / verify). For a failed or interrupted task: retry it, with `message` as the note. For a chat or session dispatch: append `message` as the next turn, only while that conversation is idle, not waiting on a question or permission, and not taken over by the owner. Returns at once; the new round reports back as events. When the owner asked to see follow-ups and retries first, it goes to them as a card and is sent once they confirm.",
+    "description": "Continue your dispatch, whatever state it is in. While its work runs, this reaches it now: steered into the running turn, or the turn is stopped and this goes out as its next turn in the same session. A task not started yet keeps your message as a note for its run. A task in review gets a new round (`intent`), a failed one a retry, a stopped conversation resumes. With `sources`: the owner's new words (and `message` as your notes) go to the work the same way. The answer says what happened, or why not.",
     "inputSchema": {
       "type": "object",
       "required": [
-        "dispatch_id",
-        "message"
+        "dispatch_id"
       ],
       "properties": {
         "dispatch_id": {
           "type": "integer",
           "description": "The dispatch to continue."
         },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The owner's inputs to add (#90, m7), as for dispatch."
+        },
         "message": {
           "type": "string",
           "maxLength": 20000,
-          "description": "What the work session should do next."
+          "description": "Without sources: required, what to do. With sources: your notes on them."
         },
         "intent": {
           "type": "string",
@@ -1606,7 +1613,7 @@
             "question",
             "verify"
           ],
-          "description": "task in review only; defaults to revise."
+          "description": "Task in review only; default revise. Not for guiding running work."
         },
         "for": {
           "type": "string",
@@ -1625,7 +1632,7 @@
   },
   {
     "name": "dispatch_wait",
-    "description": "Wait, within the reply you are writing, for news of one of your own dispatches — only when the owner wants its result in this reply (\"have it checked, then tell me\") and it should be done within a few minutes. Never poll a work session with sleep or get_session_info instead. Waits up to 45 s per call (call again to keep waiting). When news came in, it returns it numbered like an event line ([#N] …): report it in this reply and write [[quote:#N]] — then it is settled with your reply and does not come to you again as an event. Otherwise it says how the work stands; end your reply saying it is under way and its result comes to you as an event.",
+    "description": "Wait for news of your dispatch when the owner wants its result in this reply; never poll with sleep. Report news [#N] with [[quote:#N]]. If the owner writes while you wait and it changes work you handed out, pass it on with `dispatch_followup` first.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -1762,7 +1769,7 @@
         "reason": {
           "type": "string",
           "maxLength": 4000,
-          "description": "One or two sentences on what the conclusion rests on; required when you go against the check's verdict."
+          "description": "Required if you disagree with the check, and to accept what it could not confirm (unverified, or not checked)."
         },
         "message": {
           "type": "string",
@@ -2003,7 +2010,7 @@
   },
   {
     "name": "bot_message",
-    "description": "Write to another of the owner's assistants (from bot_list) — to hand it work that is its job, to ask it something, or to answer a message it sent you. ASYNCHRONOUS: returns at once with the message id; you can end your turn. The receiver takes over what you ask and sees it through (it dispatches, follows up, checks), and its answer reaches you later as a <codeg-message>; codeg keeps an open matter for you until it comes. Write it as you would to a colleague: the goal, the context it needs, the constraints, what done looks like. To answer a message, or to ask back about one, set `reply_to` to its id rather than starting a new request.",
+    "description": "Message another assistant from bot_list. To hand on the owner's request, name its inputs in `sources`: they go along as the owner wrote them, and `text` is only your notes, going along with them marked as yours: what the receiver cannot know (which part is its, what you understood or found), not how to do the work. Returns at once; replies arrive as <codeg-message>.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -2018,6 +2025,13 @@
           "type": "string",
           "maxLength": 20000,
           "description": "What you have to say."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The owner's inputs to hand on (#83, m4): every message the request rests on, with their screenshots."
         },
         "reply_to": {
           "type": "string",
