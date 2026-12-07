@@ -285,25 +285,17 @@ fn catalog_entry_matches(model_id: &str, entry: &ModelCatalogEntry) -> bool {
 
 /// The limit entry (if any) that currently applies to `(agent_type, model)`.
 /// `limits` is the already-expiry-filtered map from
-/// [`crate::acp::model_limits::load_all`], keyed by agent wire type — an
-/// `account`-scoped entry applies to every model of that agent, a
-/// `model`-scoped one only to its own `model` field (compared
-/// case-insensitively, trimmed — the same normalization `current_model_id_from_opts`
-/// already applies before storing it).
+/// [`crate::acp::model_limits::load_all`]; an `account`-scoped entry applies
+/// to every model of that agent, a `model`-scoped one to its own model — by
+/// alias or full id alike (`opus` ↔ `claude-opus-5-5`, see
+/// [`crate::acp::model_limits::same_model`]), since a connection stores the
+/// alias it reports while the scorecard rows carry the full id.
 fn limit_for<'a>(
     agent_type: &str,
     model: &str,
     limits: &'a HashMap<String, crate::acp::model_limits::StoredLimit>,
 ) -> Option<&'a crate::acp::model_limits::StoredLimit> {
-    let entry = limits.get(agent_type)?;
-    let applies = match entry.scope {
-        crate::acp::model_limits::LimitScope::Account => true,
-        crate::acp::model_limits::LimitScope::Model => entry
-            .model
-            .as_deref()
-            .is_some_and(|m| m.trim().eq_ignore_ascii_case(model.trim())),
-    };
-    applies.then_some(entry)
+    crate::acp::model_limits::limit_applying(limits, agent_type, model)
 }
 
 fn score_one(
@@ -1355,6 +1347,51 @@ mod tests {
         // leaving model-a (worse numbers, but available) as the only candidate.
         let edit = card.best_for.iter().find(|b| b.category == "edit").unwrap();
         assert_eq!(edit.model, "model-a");
+    }
+
+    #[test]
+    fn a_model_limit_stored_under_the_alias_marks_the_full_model_id_limited() {
+        // The 6 Dec incident: the limit was stored as "opus" (the connection's
+        // current value) while the scorecard row is "claude-opus-5-5".
+        let now = ts("2026-09-24T00:00:00Z");
+        let mut rows = rows_with_edit_calls("claude-opus-5-5", 20, 0, now);
+        rows.extend(rows_with_edit_calls("claude-sonnet-5-5", 20, 0, now));
+        let mut limits = HashMap::new();
+        limits.insert(
+            "claude_code".to_string(),
+            stored_limit(crate::acp::model_limits::LimitScope::Model, Some("opus"), None),
+        );
+        let card = build_scorecard(&rows, &HashMap::new(), &limits, now);
+        let opus = card.models.iter().find(|m| m.model == "claude-opus-5-5").unwrap();
+        let sonnet = card.models.iter().find(|m| m.model == "claude-sonnet-5-5").unwrap();
+        assert!(opus.limited);
+        assert!(!sonnet.limited);
+    }
+
+    #[test]
+    fn limits_stored_for_several_models_of_one_agent_each_apply_to_their_own_model() {
+        let now = ts("2026-09-24T00:00:00Z");
+        let mut rows = rows_with_edit_calls("claude-opus-5-5", 20, 0, now);
+        rows.extend(rows_with_edit_calls("claude-sonnet-5-5", 20, 0, now));
+        rows.extend(rows_with_edit_calls("claude-haiku-5-5", 20, 0, now));
+        let mut limits = HashMap::new();
+        limits.insert(
+            "claude_code|opus".to_string(),
+            stored_limit(crate::acp::model_limits::LimitScope::Model, Some("opus"), None),
+        );
+        limits.insert(
+            "claude_code|sonnet".to_string(),
+            stored_limit(crate::acp::model_limits::LimitScope::Model, Some("sonnet"), None),
+        );
+        let card = build_scorecard(&rows, &HashMap::new(), &limits, now);
+        let limited: Vec<&str> = card
+            .models
+            .iter()
+            .filter(|m| m.limited)
+            .map(|m| m.model.as_str())
+            .collect();
+        assert_eq!(limited.len(), 2, "{limited:?}");
+        assert!(!card.models.iter().find(|m| m.model == "claude-haiku-5-5").unwrap().limited);
     }
 
     #[test]
