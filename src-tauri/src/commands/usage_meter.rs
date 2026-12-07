@@ -827,6 +827,19 @@ pub(crate) fn quota_exhausted(usage: &ClaudeUsage) -> bool {
     usage.five_hour.percent >= 100.0 || usage.seven_day.percent >= 100.0
 }
 
+/// Phantom: when the spent window(s) of `usage` reset — the LATER of the
+/// windows that are at 100 %, since Claude is usable only once all of them
+/// have rolled over. `None` when nothing is spent or no reset stamp is known.
+pub(crate) fn exhausted_reset(usage: &ClaudeUsage) -> Option<DateTime<Utc>> {
+    [&usage.five_hour, &usage.seven_day]
+        .into_iter()
+        .filter(|w| w.percent >= 100.0)
+        .filter_map(|w| w.resets_at.as_deref())
+        .filter_map(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+        .max()
+}
+
 /// Phantom: whether Claude's quota is used up right now, per
 /// [`claude_usage_effective`]. A delegated child whose turn ends empty while
 /// this holds was cut off by the limit, not finished.

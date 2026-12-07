@@ -31,16 +31,95 @@ use crate::models::phantom::{
 /// agent must remain choosable). Mirrors `model_scorecard::LOW_SAMPLE_THRESHOLD`.
 const MEASURED_TIER_THRESHOLD: u64 = 20;
 
+/// What Claude's quota meter says right now, reduced to the two facts the
+/// successor choice needs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClaudeMeter {
+    /// A window is at 100 %: any Claude pick would only fail.
+    pub exhausted: bool,
+    /// When the spent window(s) reset, when known.
+    pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl ClaudeMeter {
+    pub fn from_usage(usage: Option<&crate::models::usage_meter::ClaudeUsage>) -> Self {
+        match usage {
+            Some(u) if crate::commands::usage_meter::quota_exhausted(u) => Self {
+                exhausted: true,
+                resets_at: crate::commands::usage_meter::exhausted_reset(u),
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Agents that must not be offered as a successor: every agent with a live
+/// account-wide limit, plus Claude whenever its meter is spent (the meter can
+/// know before any connection has hit the wall and stored a limit).
+fn blocked_agents(
+    limits: &std::collections::HashMap<String, crate::acp::model_limits::StoredLimit>,
+    claude: ClaudeMeter,
+) -> Vec<String> {
+    let mut out: Vec<String> = limits
+        .iter()
+        .filter(|(_, l)| l.scope == LimitScope::Account)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let claude_wire = AgentType::ClaudeCode.as_wire().into_owned();
+    if claude.exhausted && !out.contains(&claude_wire) {
+        out.push(claude_wire);
+    }
+    out.sort();
+    out
+}
+
+/// The limit entry to show for the failing agent: its account-wide one, else
+/// the one for the model that failed, else its most recent.
+fn limited_entry_for<'a>(
+    limits: &'a std::collections::HashMap<String, crate::acp::model_limits::StoredLimit>,
+    agent_wire: &str,
+    failing_model: Option<&str>,
+) -> Option<&'a crate::acp::model_limits::StoredLimit> {
+    use crate::acp::model_limits as ml;
+    ml::account_limit(limits, agent_wire)
+        .or_else(|| failing_model.and_then(|m| ml::limit_applying(limits, agent_wire, m)))
+        .or_else(|| {
+            ml::agent_entries(limits, agent_wire)
+                .into_iter()
+                .max_by_key(|l| l.hit_at)
+        })
+}
+
 pub async fn phantom_successor_core(
     conn: &DatabaseConnection,
     agent_type: AgentType,
     failing_model: Option<&str>,
     conversation_id: Option<i32>,
 ) -> Result<PhantomSuccessorResponse, AppCommandError> {
+    let usage = crate::commands::usage_meter::claude_usage_effective().await;
+    phantom_successor_with(
+        conn,
+        agent_type,
+        failing_model,
+        conversation_id,
+        ClaudeMeter::from_usage(usage.as_ref()),
+    )
+    .await
+}
+
+/// [`phantom_successor_core`] with Claude's meter supplied by the caller (so
+/// tests, and callers that already read it, never touch the network).
+pub async fn phantom_successor_with(
+    conn: &DatabaseConnection,
+    agent_type: AgentType,
+    failing_model: Option<&str>,
+    conversation_id: Option<i32>,
+    claude: ClaudeMeter,
+) -> Result<PhantomSuccessorResponse, AppCommandError> {
     let agent_wire = agent_type.as_wire().into_owned();
 
     let limits = crate::acp::model_limits::load_all(conn).await;
-    let limited_entry = limits.get(&agent_wire);
+    let limited_entry = limited_entry_for(&limits, &agent_wire, failing_model);
     let limited = limited_entry.map(|l| PhantomLimitedInfo {
         agent_type: agent_wire.clone(),
         scope: l.scope,
@@ -50,7 +129,12 @@ pub async fn phantom_successor_core(
         resets_hint: l.resets_hint.clone(),
         resets_at: l.resets_at,
     });
-    let account_wide = limited_entry.is_some_and(|l| l.scope == LimitScope::Account);
+    let blocked = blocked_agents(&limits, claude);
+    let account_wide = blocked.contains(&agent_wire);
+    // The model that failed: the caller's, else the one the recorded limit names.
+    let failing_model = failing_model
+        .map(str::to_string)
+        .or_else(|| limited_entry.and_then(|l| l.model.clone()));
 
     let card = model_scorecard_core(conn).await?;
     let dominant_category = match conversation_id {
@@ -58,7 +142,13 @@ pub async fn phantom_successor_core(
         None => None,
     };
 
-    let candidates = select_candidates(&card.models, &agent_wire, failing_model, account_wide);
+    let candidates = select_candidates(
+        &card.models,
+        &agent_wire,
+        failing_model.as_deref(),
+        account_wide,
+        &blocked,
+    );
     let ranked = rank_successors(&candidates, dominant_category.as_deref());
     let successor = ranked
         .first()
@@ -66,11 +156,17 @@ pub async fn phantom_successor_core(
     let runner_up = ranked
         .get(1)
         .map(|e| to_candidate(e, dominant_category.as_deref()));
+    let claude_reset = claude.exhausted.then_some(claude.resets_at).flatten();
+    let earliest_reset = [crate::acp::model_limits::earliest_reset(&limits), claude_reset]
+        .into_iter()
+        .flatten()
+        .min();
 
     Ok(PhantomSuccessorResponse {
         limited,
         successor,
         runner_up,
+        earliest_reset,
     })
 }
 
@@ -110,7 +206,10 @@ async fn dominant_tool_category(conn: &DatabaseConnection, conversation_id: i32)
 ///   an affirmative "not offered" excludes)
 /// - not already `limited` (the scorecard side already merged
 ///   `acp::model_limits` in)
-/// - not the exact model that just failed, on the same agent
+/// - not the model that just failed, on the same agent — alias or full id
+///   alike (`opus` ↔ `claude-opus-5-5`)
+/// - not any agent in `blocked` (account-wide limit, or Claude with a spent
+///   meter): nothing of theirs can take the work
 /// - when `account_wide` is set (the failing agent's limit is account-scoped,
 ///   so EVERY model of that agent is out), no candidate from that agent at
 ///   all — there is no "other model, same agent" fallback for an
@@ -120,6 +219,7 @@ fn select_candidates<'a>(
     agent_wire: &str,
     failing_model: Option<&str>,
     account_wide: bool,
+    blocked: &[String],
 ) -> Vec<&'a ModelScorecardEntry> {
     let failing_model = failing_model.map(str::trim).filter(|s| !s.is_empty());
     models
@@ -127,9 +227,11 @@ fn select_candidates<'a>(
         .filter(|m| !m.model.is_empty() && m.model != "default")
         .filter(|m| m.available != Some(false))
         .filter(|m| !m.limited)
+        .filter(|m| !blocked.iter().any(|b| *b == m.agent_type))
         .filter(|m| {
             !(m.agent_type == agent_wire
-                && failing_model.is_some_and(|f| f.eq_ignore_ascii_case(&m.model)))
+                && failing_model
+                    .is_some_and(|f| crate::acp::model_limits::same_model(f, &m.model)))
         })
         .filter(|m| !(account_wide && m.agent_type == agent_wire))
         .collect()
@@ -420,7 +522,7 @@ mod tests {
             entry("claude_code", "claude-opus-5", Some(true), false),
             entry("claude_code", "claude-sonnet-5", Some(true), false),
         ];
-        let candidates = select_candidates(&models, "claude_code", Some("claude-opus-5"), false);
+        let candidates = select_candidates(&models, "claude_code", Some("claude-opus-5"), false, &[]);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].model, "claude-sonnet-5");
     }
@@ -434,7 +536,7 @@ mod tests {
         ];
         // account_wide=true with no single failing model — every claude_code
         // row must go, not just the one that happened to be active.
-        let candidates = select_candidates(&models, "claude_code", None, true);
+        let candidates = select_candidates(&models, "claude_code", None, true, &[]);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].agent_type, "open_code");
     }
@@ -445,7 +547,7 @@ mod tests {
             entry("claude_code", "claude-opus-5", Some(true), true),
             entry("open_code", "nemotron", Some(true), false),
         ];
-        let candidates = select_candidates(&models, "codex", None, false);
+        let candidates = select_candidates(&models, "codex", None, false, &[]);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].model, "nemotron");
     }
@@ -457,7 +559,7 @@ mod tests {
             entry("open_code", "current", Some(true), false),
             entry("hermes", "gpt-4o", None, false),
         ];
-        let candidates = select_candidates(&models, "claude_code", None, false);
+        let candidates = select_candidates(&models, "claude_code", None, false, &[]);
         let names: Vec<&str> = candidates.iter().map(|m| m.model.as_str()).collect();
         assert!(!names.contains(&"retired"));
         assert!(names.contains(&"current"));
@@ -471,9 +573,158 @@ mod tests {
             entry("claude_code", "default", Some(true), false),
             entry("claude_code", "claude-sonnet-5", Some(true), false),
         ];
-        let candidates = select_candidates(&models, "codex", None, false);
+        let candidates = select_candidates(&models, "codex", None, false, &[]);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].model, "claude-sonnet-5");
+    }
+
+
+    // ─── Claude quota: never offered while it is out (6 Dec incident) ──────
+
+    fn limit(
+        scope: LimitScope,
+        model: Option<&str>,
+        hours: i64,
+    ) -> crate::acp::model_limits::StoredLimit {
+        crate::acp::model_limits::StoredLimit {
+            scope,
+            model: model.map(str::to_string),
+            message: "hit".to_string(),
+            hit_at: Utc::now(),
+            resets_hint: None,
+            resets_at: Some(Utc::now() + chrono::Duration::hours(hours)),
+        }
+    }
+
+    #[test]
+    fn blocked_agents_are_the_account_limited_ones_plus_claude_when_its_meter_is_spent() {
+        let mut limits = HashMap::new();
+        limits.insert("codex".to_string(), limit(LimitScope::Account, None, 2));
+        limits.insert(
+            "claude_code".to_string(),
+            limit(LimitScope::Model, Some("opus"), 2),
+        );
+        let ok_meter = ClaudeMeter::default();
+        assert_eq!(blocked_agents(&limits, ok_meter), vec!["codex".to_string()]);
+
+        let spent = ClaudeMeter {
+            exhausted: true,
+            resets_at: None,
+        };
+        let blocked = blocked_agents(&limits, spent);
+        assert!(blocked.contains(&"codex".to_string()));
+        assert!(blocked.contains(&"claude_code".to_string()));
+    }
+
+    #[test]
+    fn a_live_claude_account_limit_blocks_claude_even_with_a_healthy_meter() {
+        let mut limits = HashMap::new();
+        limits.insert("claude_code".to_string(), limit(LimitScope::Account, None, 2));
+        assert_eq!(
+            blocked_agents(&limits, ClaudeMeter::default()),
+            vec!["claude_code".to_string()]
+        );
+    }
+
+    #[test]
+    fn blocked_agents_never_appear_as_candidates() {
+        let models = vec![
+            entry("claude_code", "claude-sonnet-5-5", Some(true), false),
+            entry("open_code", "nemotron", Some(true), false),
+        ];
+        let blocked = vec!["claude_code".to_string()];
+        let candidates = select_candidates(&models, "codex", None, false, &blocked);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].model, "nemotron");
+    }
+
+    #[test]
+    fn the_failing_model_alias_also_excludes_its_full_name() {
+        // The connection reported "opus"; the scorecard knows "claude-opus-5-5".
+        let models = vec![
+            entry("claude_code", "claude-opus-5-5", Some(true), false),
+            entry("claude_code", "claude-sonnet-5-5", Some(true), false),
+        ];
+        let candidates = select_candidates(&models, "claude_code", Some("opus"), false, &[]);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].model, "claude-sonnet-5-5");
+    }
+
+    async fn seed_catalog(db: &crate::db::AppDatabase, agent: &str, models: &[&str]) {
+        let stored = crate::acp::model_catalog::StoredCatalog {
+            models: models
+                .iter()
+                .map(|id| crate::acp::model_catalog::ModelCatalogEntry {
+                    id: (*id).to_string(),
+                    label: None,
+                })
+                .collect(),
+            seen_at: Utc::now(),
+        };
+        crate::db::service::app_metadata_service::upsert_value(
+            &db.conn,
+            &format!("{}{agent}", crate::acp::model_catalog::KEY_PREFIX),
+            &serde_json::to_string(&stored).unwrap(),
+        )
+        .await
+        .expect("seed catalog");
+    }
+
+    #[tokio::test]
+    async fn with_claude_spent_the_successor_is_never_claude_and_reports_the_reset() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        seed_catalog(&db, "claude_code", &["claude-sonnet-5-5"]).await;
+        seed_catalog(&db, "codex", &["gpt-5.5"]).await;
+        let claude_resets = Utc::now() + chrono::Duration::hours(3);
+        let meter = ClaudeMeter {
+            exhausted: true,
+            resets_at: Some(claude_resets),
+        };
+
+        let resp = phantom_successor_with(&db.conn, AgentType::OpenCode, None, None, meter)
+            .await
+            .expect("core");
+        assert_eq!(resp.successor.expect("codex").agent_type, "codex");
+        assert!(resp.runner_up.is_none(), "Claude is not even the runner-up");
+
+        // Codex runs dry as well: nobody left, and the reset is the soonest one.
+        crate::acp::model_limits::persist_hit(
+            &db.conn,
+            "codex",
+            limit(LimitScope::Account, None, 1),
+        )
+        .await
+        .expect("codex limit");
+        let resp = phantom_successor_with(&db.conn, AgentType::OpenCode, None, None, meter)
+            .await
+            .expect("core");
+        assert!(resp.successor.is_none());
+        let reset = resp.earliest_reset.expect("a reset time");
+        let expected = Utc::now() + chrono::Duration::hours(1);
+        assert!((reset - expected).num_seconds().abs() < 10, "{reset}");
+    }
+
+    #[tokio::test]
+    async fn a_claude_model_limit_stored_as_an_alias_still_takes_that_model_out() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        seed_catalog(&db, "claude_code", &["claude-opus-5-5"]).await;
+        crate::acp::model_limits::persist_hit(
+            &db.conn,
+            "claude_code",
+            limit(LimitScope::Model, Some("opus"), 3),
+        )
+        .await
+        .expect("opus limit");
+        let resp = phantom_successor_with(
+            &db.conn,
+            AgentType::OpenCode,
+            None,
+            None,
+            ClaudeMeter::default(),
+        )
+        .await
+        .expect("core");
+        assert!(resp.successor.is_none(), "{:?}", resp.successor.map(|s| s.model));
     }
 
     // ─── phantom_successor_core: end-to-end smoke test ───────────────────
