@@ -153,21 +153,56 @@ async fn handle_acp_envelope(
                 crate::acp::model_limits::detect_limit(agent_type, &envelope.payload)
             {
                 let lang = get_lang(db).await;
-                if let Some(offer) = crate::chat_channel::session_commands::failover_offer_message(
+                use crate::chat_channel::session_commands::FailoverProposal;
+                match crate::chat_channel::session_commands::failover_offer_message(
                     db, channel_id, &sender_id, conv_id, agent_type, &hit, lang,
                 )
                 .await
                 {
-                    // NEXUS: releva solo (nexus_chat.rs); si no puede, la propuesta de siempre.
-                    let prefix = get_prefix(db).await;
-                    if !crate::chat_channel::nexus_chat::auto_failover(
-                        &offer, db, channel_id, &sender_id, conv_id, &target, manager, conn_mgr,
-                        emitter, bridge, lang, &prefix,
-                    )
-                    .await
-                    {
-                        let _ = manager.send_interactive_to_target(&target, &offer).await;
+                    FailoverProposal::Offer {
+                        message: offer,
+                        earliest_reset,
+                    } => {
+                        // NEXUS: releva solo (nexus_chat.rs); si no puede, la propuesta de siempre.
+                        let prefix = get_prefix(db).await;
+                        if !crate::chat_channel::nexus_chat::auto_failover(
+                            &offer,
+                            db,
+                            channel_id,
+                            &sender_id,
+                            conv_id,
+                            connection_id,
+                            agent_type,
+                            earliest_reset,
+                            &target,
+                            manager,
+                            conn_mgr,
+                            emitter,
+                            bridge,
+                            lang,
+                            &prefix,
+                        )
+                        .await
+                        {
+                            let _ = manager.send_interactive_to_target(&target, &offer).await;
+                        }
                     }
+                    // Todos sin cuota: un solo aviso y la reanudación programada,
+                    // en vez de callar (o de encadenar relevos al mismo agente).
+                    FailoverProposal::NoSuccessor { earliest_reset } => {
+                        crate::chat_channel::nexus_chat::handle_all_exhausted(
+                            db,
+                            &sender_id,
+                            connection_id,
+                            conv_id,
+                            agent_type,
+                            earliest_reset,
+                            &target,
+                            manager,
+                        )
+                        .await;
+                    }
+                    FailoverProposal::Skip => {}
                 }
             }
         }

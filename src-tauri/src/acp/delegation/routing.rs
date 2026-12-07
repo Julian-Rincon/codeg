@@ -265,10 +265,14 @@ pub fn effective_profile(
     )
 }
 
-/// Drops Claude Code from the pool unless that would leave no candidate.
-pub fn without_claude(pool: &mut RoutingPool) {
+/// Drops Claude Code from the pool. Unless `exhausted` (its quota meter is
+/// spent), Claude stays when it is the only candidate left, so a low-priority
+/// task still gets a plan; with the meter spent a Claude pick can only fail, so
+/// it goes even if that empties the pool — the caller then reports the
+/// exhaustion instead of falling back to Claude.
+pub fn without_claude(pool: &mut RoutingPool, exhausted: bool) {
     let other = |c: &router::CandidateModel| c.agent_type != AgentType::ClaudeCode;
-    if pool.candidates.iter().any(other) {
+    if exhausted || pool.candidates.iter().any(other) {
         pool.candidates.retain(other);
         pool.trials.retain(other);
     }
@@ -562,6 +566,53 @@ fn version_key(model: &str) -> Vec<u32> {
         .collect()
 }
 
+/// What every route error for an exhausted pool starts with.
+pub const EXHAUSTED_PREFIX: &str = "Todos los agentes están sin cuota";
+
+/// The error to return when nothing can take the work because every agent is
+/// out of quota, with the hour (Bogotá) the soonest one comes back; `None` when
+/// quota is not the reason (no limited entry and Claude's meter is fine).
+pub fn exhausted_message(
+    entries: &[ModelScorecardEntry],
+    claude_exhausted: bool,
+    claude_resets_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Option<String> {
+    let limited: Vec<&ModelScorecardEntry> = entries.iter().filter(|e| e.limited).collect();
+    if limited.is_empty() && !claude_exhausted {
+        return None;
+    }
+    let reset = limited
+        .iter()
+        .filter_map(|e| e.limit_resets_at.as_deref())
+        .filter_map(|raw| chrono::DateTime::parse_from_rfc3339(raw.trim()).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .chain(claude_exhausted.then_some(claude_resets_at).flatten())
+        .min();
+    Some(match reset {
+        Some(at) => format!(
+            "{EXHAUSTED_PREFIX}; la primera cuota se restablece a las {} (hora de Bogotá)",
+            crate::acp::model_limits::hhmm_bogota(at)
+        ),
+        None => format!("{EXHAUSTED_PREFIX}; no se conoce la hora en que se restablecen"),
+    })
+}
+
+/// What `plan` does with a failed auto route. An exhausted pool is an error —
+/// handing the work to `fallback_plan` would pick Claude (or OpenCode), the very
+/// agents that just ran out, and chain a failing task per attempt (6 Dec). Any
+/// other failure must never fail the delegation.
+pub fn resolve_plan_failure(
+    args: &RoutingArgs,
+    profile: Profile,
+    disabled: &[String],
+    error: String,
+) -> Result<RoutePlan, String> {
+    if args.model.is_some() || error.starts_with(EXHAUSTED_PREFIX) {
+        return Err(error);
+    }
+    Ok(fallback_plan(args, profile, disabled, &error))
+}
+
 /// The plan used when `auto` routing itself fails (no scorecard, no
 /// candidates): Claude Code on its own default model, or OpenCode when Claude
 /// Code is disabled. A delegation must never fail just because routing did.
@@ -774,10 +825,9 @@ impl DelegationRouting for DbRouting {
             Ok(plan) => Ok(plan),
             // An explicit model the router cannot place is the lead's mistake:
             // say so. Anything else must never fail the delegation.
-            Err(e) if args.model.is_some() => Err(e),
             Err(e) => {
-                tracing::warn!("[Router] auto routing failed ({e}); using the fallback agent");
-                Ok(fallback_plan(args, profile, &disabled, &e))
+                tracing::warn!("[Router] auto routing failed ({e})");
+                resolve_plan_failure(args, profile, &disabled, e)
             }
         }
     }
@@ -836,9 +886,16 @@ impl DbRouting {
         // Spend the paid models only while Claude's quota holds up.
         let claude = crate::commands::usage_meter::claude_usage_effective().await;
         // Quota used up: a Claude pick would only fail, so the best model
-        // outside Claude takes the work (when there is one).
-        if claude.as_ref().is_some_and(crate::commands::usage_meter::quota_exhausted) {
-            without_claude(&mut pool);
+        // outside Claude takes the work — and when there is none, the route
+        // fails with the reset hour instead of falling back to Claude.
+        let claude_exhausted = claude
+            .as_ref()
+            .is_some_and(crate::commands::usage_meter::quota_exhausted);
+        let claude_resets_at = claude
+            .as_ref()
+            .and_then(crate::commands::usage_meter::exhausted_reset);
+        if claude_exhausted {
+            without_claude(&mut pool, true);
         }
         let elapsed = claude
             .as_ref()
@@ -848,12 +905,14 @@ impl DbRouting {
         // Low priority never spends the paid quota (unless nothing else can
         // take the work): equilibrado weights alone still let Claude win.
         if matches!(priority, router::Priority::Low) {
-            without_claude(&mut pool);
+            without_claude(&mut pool, false);
         }
         let (profile, note) = paced_profile(profile, priority, claude, elapsed);
         let tight = note.is_some();
         let mut rng = || rand::random::<f64>();
-        let mut plan = plan_with(args, &pool, &stats, profile, &mut rng)?;
+        let mut plan = plan_with(args, &pool, &stats, profile, &mut rng).map_err(|e| {
+            exhausted_message(&entries, claude_exhausted, claude_resets_at).unwrap_or(e)
+        })?;
         clamp_claude_effort(&mut plan, tight);
         if let (Some(note), Some(info)) = (note, plan.info.as_mut()) {
             info.reason = format!("{} — {}", info.reason, note);
@@ -1324,14 +1383,63 @@ mod tests {
             ],
             &stats,
         );
-        without_claude(&mut pool);
+        without_claude(&mut pool, false);
         assert!(pool.candidates.iter().all(|c| c.agent_type != AgentType::ClaudeCode));
         assert!(!pool.candidates.is_empty());
         // Nothing else to route to: Claude stays rather than leaving no plan.
         let mut solo = candidates_from_scorecard(&[entry("claude_code", "sonnet", true, 0)], &stats);
         let before = solo.candidates.len();
-        without_claude(&mut solo);
+        without_claude(&mut solo, false);
         assert_eq!(solo.candidates.len(), before);
+    }
+
+    #[test]
+    fn a_spent_claude_meter_removes_claude_even_when_it_is_the_only_candidate() {
+        let stats = RouterStats::default();
+        let mut solo = candidates_from_scorecard(&[entry("claude_code", "sonnet", true, 0)], &stats);
+        without_claude(&mut solo, true);
+        assert!(solo.candidates.is_empty(), "a Claude pick would only fail");
+        assert!(solo.trials.is_empty());
+        // Not spent: it stays rather than leaving no plan at all.
+        let mut kept = candidates_from_scorecard(&[entry("claude_code", "sonnet", true, 0)], &stats);
+        let before = kept.candidates.len();
+        without_claude(&mut kept, false);
+        assert_eq!(kept.candidates.len(), before);
+    }
+
+    #[test]
+    fn exhausted_message_names_the_reset_hour_in_bogota() {
+        let mut limited = entry("claude_code", "sonnet", true, 0);
+        limited.limited = true;
+        limited.limit_resets_at = Some("2026-12-07T00:30:00+00:00".to_string());
+        let msg = exhausted_message(&[limited], false, None).expect("quota is the reason");
+        assert!(msg.starts_with(EXHAUSTED_PREFIX), "{msg}");
+        assert!(msg.contains("19:30"), "{msg}");
+        // Claude's meter alone is reason enough, and the sooner reset wins.
+        let sooner = chrono::DateTime::parse_from_rfc3339("2026-12-06T22:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let msg = exhausted_message(&[], true, Some(sooner)).expect("meter spent");
+        assert!(msg.contains("17:00"), "{msg}");
+    }
+
+    #[test]
+    fn exhausted_message_is_none_when_quota_is_not_the_reason() {
+        assert!(exhausted_message(&[entry("open_code", "mimo", true, 0)], false, None).is_none());
+        assert!(exhausted_message(&[], false, None).is_none());
+    }
+
+    #[test]
+    fn an_exhausted_pool_is_an_error_not_a_fallback_to_claude() {
+        let mut a = args(true);
+        a.task_kind = Some(TaskKind::Explore);
+        let msg = format!("{EXHAUSTED_PREFIX}; reanudo a las 17:00");
+        let out = resolve_plan_failure(&a, Profile::Calidad, &[], msg.clone());
+        assert_eq!(out.unwrap_err(), msg);
+        // Any other routing failure still must not fail the delegation.
+        let plan = resolve_plan_failure(&a, Profile::Calidad, &[], "scorecard unavailable".into())
+            .expect("fallback");
+        assert_eq!(plan.agent_type, AgentType::ClaudeCode);
     }
 
     #[test]

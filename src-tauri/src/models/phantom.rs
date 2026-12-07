@@ -62,6 +62,10 @@ pub struct PhantomSuccessorResponse {
     pub limited: Option<PhantomLimitedInfo>,
     pub successor: Option<PhantomSuccessorCandidate>,
     pub runner_up: Option<PhantomSuccessorCandidate>,
+    /// When the soonest recorded limit (any agent, Claude's meter included)
+    /// lifts. What a caller with no `successor` schedules its resume for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub earliest_reset: Option<DateTime<Utc>>,
 }
 
 /// Result of `commands::phantom_handoff::phantom_handoff_core` — the new
