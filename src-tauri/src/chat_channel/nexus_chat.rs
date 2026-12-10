@@ -234,7 +234,7 @@ mod tests {
 
 /// Dónde queda escrito cada relevo, para que el juez de NEXUS (`nexus juez`)
 /// revise con Claude lo que se hizo en su ausencia.
-fn nexus_data() -> std::path::PathBuf {
+pub(crate) fn nexus_data() -> std::path::PathBuf {
     let home = std::env::var_os("HOME").unwrap_or_default();
     Path::new(&home).join(".local/share/nexus")
 }
@@ -426,15 +426,32 @@ pub async fn auto_failover(
     let Some((id, label)) = pick_failover_button(&buttons, &failed_agent.as_wire()).cloned() else {
         return false;
     };
+    // De qué conversación original salió la que falló (ella misma si no es un relevo).
+    let origin = super::relay_return::origin_of(
+        &super::relay_return::read_links(),
+        source_conversation_id,
+    );
     // Tope de relevos: la cadena se corta con un solo aviso y una reanudación.
     let allowed = relay_ledger().lock().await.try_relay(sender_id, chrono::Utc::now());
     if !allowed {
+        let (conversation, agent) = super::relay_return::retreat_dead_relay(
+            db,
+            conn_mgr,
+            bridge,
+            channel_id,
+            sender_id,
+            source_conversation_id,
+            failed_agent,
+            target,
+            manager,
+        )
+        .await;
         handle_all_exhausted(
             db,
             sender_id,
             connection_id,
-            source_conversation_id,
-            failed_agent,
+            conversation,
+            agent,
             earliest_reset,
             target,
             manager,
@@ -443,11 +460,7 @@ pub async fn auto_failover(
         return true;
     }
     let quien = label.trim_start_matches("Continuar con ").trim_start_matches("Continue with ");
-    let failed = if matches!(failed_agent, crate::models::AgentType::ClaudeCode) {
-        "Claude".to_string()
-    } else {
-        failed_agent.as_wire().into_owned()
-    };
+    let failed = super::relay_return::agent_name(failed_agent);
     let _ = manager
         .send_to_target(
             target,
@@ -482,6 +495,15 @@ pub async fn auto_failover(
             super::session_commands::handle_post_action(action, db, conn_mgr, bridge).await
         {
             let _ = manager.send_to_target(&to, &message).await;
+            // El relevo no recibió nada: el chat no se queda sin conversación.
+            let _ = crate::db::service::sender_context_service::update_session(
+                db,
+                channel_id,
+                sender_id,
+                Some(origin),
+                None,
+            )
+            .await;
         }
     }
     // Una línea por relevo; el juez la lee y borra el archivo al terminar.
@@ -490,6 +512,8 @@ pub async fn auto_failover(
         "conversacion": source_conversation_id,
         "relevo": quien,
         "nueva": nueva,
+        "canal": channel_id,
+        "remitente": sender_id,
     });
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()

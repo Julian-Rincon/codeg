@@ -325,7 +325,7 @@ fn extract_path(input_preview: Option<&str>) -> Option<String> {
 /// across every turn (not just the ones the trimmed transcript kept — the
 /// target agent should know everything already done, even from a turn that
 /// got summarized away).
-fn edited_files(turns: &[MessageTurn]) -> Vec<String> {
+pub(crate) fn edited_files(turns: &[MessageTurn]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     for turn in turns {

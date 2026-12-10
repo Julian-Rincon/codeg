@@ -38,6 +38,20 @@ pub async fn get_or_create(
     Ok(active.insert(conn).await?)
 }
 
+/// The senders whose chat is on one of `conversation_ids`.
+pub async fn list_on_conversations(
+    conn: &DatabaseConnection,
+    conversation_ids: &[i32],
+) -> Result<Vec<chat_channel_sender_context::Model>, DbError> {
+    Ok(chat_channel_sender_context::Entity::find()
+        .filter(
+            chat_channel_sender_context::Column::CurrentConversationId
+                .is_in(conversation_ids.iter().copied()),
+        )
+        .all(conn)
+        .await?)
+}
+
 pub async fn update_folder(
     conn: &DatabaseConnection,
     channel_id: i32,

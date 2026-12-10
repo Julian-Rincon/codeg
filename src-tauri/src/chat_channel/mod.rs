@@ -16,6 +16,7 @@ pub mod nexus_adjuntos;
 pub mod nexus_chat;
 pub mod permission_buttons;
 pub mod question_buttons;
+pub mod relay_return;
 pub mod scheduler;
 pub mod session_bridge;
 pub mod session_commands;

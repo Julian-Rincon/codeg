@@ -10,6 +10,7 @@ use super::i18n::{self, Lang};
 use super::manager::ChatChannelManager;
 use super::permission_buttons;
 use super::question_buttons;
+use super::relay_return::RelayChat;
 use super::session_bridge::{ActiveSession, SessionBridge};
 use super::types::{
     ButtonStyle, ChannelMessageTarget, InteractiveMessage, MessageButton, MessageLevel, RichMessage,
@@ -479,6 +480,8 @@ pub struct TaskOverrides {
     pub model: Option<String>,
     pub folder_id: Option<i32>,
     pub title: Option<String>,
+    /// A relay that cannot start leaves no empty conversation behind.
+    pub discard_on_failure: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -663,12 +666,16 @@ pub async fn handle_task_with(
         Ok(id) => id,
         Err(e) => {
             // Clean up the conversation record
-            let _ = conversation_service::update_status(
-                db,
-                conv.id,
-                conversation::ConversationStatus::Cancelled,
-            )
-            .await;
+            if overrides.discard_on_failure {
+                let _ = conversation_service::soft_delete(db, conv.id).await;
+            } else {
+                let _ = conversation_service::update_status(
+                    db,
+                    conv.id,
+                    conversation::ConversationStatus::Cancelled,
+                )
+                .await;
+            }
             return CommandMessageResult::current_target(
                 RichMessage::error(format!("{}{e}", i18n::failed_to_start_agent_label(lang))),
                 target,
@@ -1057,6 +1064,7 @@ pub async fn handle_resume(
 
     // Update sender context only for legacy non-topic routing.
     if !target.is_telegram_forum_topic() {
+        super::relay_return::note_explicit_pick(db, channel_id, sender_id, conv.id).await;
         let _ = sender_context_service::update_session(
             db,
             channel_id,
@@ -1292,6 +1300,10 @@ pub async fn handle_followup(req: FollowupRequest<'_>) -> RichMessage {
     if req.target.is_telegram_forum_topic() {
         return handle_topic_followup(req).await;
     }
+    // NEXUS: on a relay with the original agent back, continue in the original.
+    if let Some(reply) = super::relay_return::return_before_followup(&req).await {
+        return reply;
+    }
 
     let session_ref = match command_session_ref(
         req.db,
@@ -1473,72 +1485,123 @@ async fn resume_sender_session_and_send_followup(
             return RichMessage::info(i18n::conversation_not_found(req.lang));
         }
     };
-    let (connection_id, folder) = match spawn_chat_connection_for_conversation(
-        req.db,
-        &conv,
-        req.channel_id,
-        req.sender_id,
-        req.target,
-        req.conn_mgr,
-        req.emitter,
-        req.data_dir,
+    let chat = RelayChat {
+        db: req.db,
+        conn_mgr: req.conn_mgr,
+        emitter: req.emitter,
+        bridge: req.bridge,
+        data_dir: req.data_dir,
+    };
+    let turn = ConversationTurn {
+        channel_id: req.channel_id,
+        sender_id: req.sender_id,
+        target: req.target,
+        text: req.text,
+        take_chat: true,
+        voice_reply_lang: req.voice_reply_lang.clone(),
+        lang: req.lang,
+    };
+    match send_turn_to_conversation(&chat, &conv, turn).await {
+        Ok(_) => RichMessage::info(i18n::message_sent(req.lang)),
+        Err(message) => message,
+    }
+}
+
+/// One prompt for a conversation, as a given sender of a channel.
+pub(crate) struct ConversationTurn<'a> {
+    pub channel_id: i32,
+    pub sender_id: &'a str,
+    pub target: &'a ChannelMessageTarget,
+    pub text: &'a str,
+    /// Move the sender's chat there, so the answer comes out in its thread.
+    pub take_chat: bool,
+    pub voice_reply_lang: Option<String>,
+    pub lang: Lang,
+}
+
+/// Resume (or reuse) `conv`'s agent and send it one turn. Returns the
+/// connection it went to; the error is what to tell the chat.
+pub(crate) async fn send_turn_to_conversation(
+    chat: &RelayChat<'_>,
+    conv: &DbConversationSummary,
+    turn: ConversationTurn<'_>,
+) -> Result<String, RichMessage> {
+    let (connection_id, folder) = spawn_chat_connection_for_conversation(
+        chat.db,
+        conv,
+        turn.channel_id,
+        turn.sender_id,
+        turn.target,
+        chat.conn_mgr,
+        chat.emitter,
+        chat.data_dir,
     )
     .await
-    {
-        Ok(started) => started,
-        Err(e) => return RichMessage::error(topic_resume_failed(req.lang, conv.id, &e)),
-    };
+    .map_err(|e| RichMessage::error(topic_resume_failed(turn.lang, conv.id, &e)))?;
 
-    let session = ActiveSession {
-        channel_id: req.channel_id,
-        sender_id: req.sender_id.to_string(),
-        target: req.target.clone(),
-        conversation_id: conv.id,
-        connection_id: connection_id.clone(),
-        agent_type: conv.agent_type,
-        content_buffer: String::new(),
-        tool_calls: Vec::new(),
-        tool_call_inputs: std::collections::HashMap::new(),
-        delegation_rendered: std::collections::HashSet::new(),
-        last_flushed: Instant::now(),
-        pending_prompt: None,
-        permission_pending: None,
-        pending_voice_reply_lang: req.voice_reply_lang.clone(),
-    };
-    req.bridge
-        .lock()
-        .await
-        .register(connection_id.clone(), session);
-    let _ = sender_context_service::update_session(
-        req.db,
-        req.channel_id,
-        req.sender_id,
-        Some(conv.id),
-        Some(connection_id.clone()),
-    )
-    .await;
+    if turn.take_chat {
+        let session = ActiveSession {
+            channel_id: turn.channel_id,
+            sender_id: turn.sender_id.to_string(),
+            target: turn.target.clone(),
+            conversation_id: conv.id,
+            connection_id: connection_id.clone(),
+            agent_type: conv.agent_type,
+            content_buffer: String::new(),
+            tool_calls: Vec::new(),
+            tool_call_inputs: std::collections::HashMap::new(),
+            delegation_rendered: std::collections::HashSet::new(),
+            last_flushed: Instant::now(),
+            pending_prompt: None,
+            permission_pending: None,
+            pending_voice_reply_lang: turn.voice_reply_lang,
+        };
+        chat.bridge
+            .lock()
+            .await
+            .register(connection_id.clone(), session);
+        let _ = sender_context_service::update_session(
+            chat.db,
+            turn.channel_id,
+            turn.sender_id,
+            Some(conv.id),
+            Some(connection_id.clone()),
+        )
+        .await;
+    }
 
-    if let Err(e) = send_chat_prompt_linked(
-        req.db,
-        req.conn_mgr,
+    let sent = send_chat_prompt_linked(
+        chat.db,
+        chat.conn_mgr,
         &connection_id,
         folder.id,
         conv.id,
-        req.text,
+        turn.text,
         false,
     )
-    .await
-    {
-        req.bridge.lock().await.remove(&connection_id);
-        let _ = req.conn_mgr.cancel(req.db, &connection_id).await;
-        return RichMessage::error(format!(
-            "{}{}",
-            i18n::failed_to_send_message_label(req.lang),
-            e
-        ));
+    .await;
+    match sent {
+        Ok(()) => Ok(connection_id),
+        // Someone else is mid-turn on this conversation: queue behind it.
+        Err(crate::acp::error::AcpError::TurnInProgress) if turn.take_chat => {
+            queue_chat_prompt(chat.bridge, chat.conn_mgr, &connection_id, turn.text, turn.lang)
+                .await;
+            Ok(connection_id)
+        }
+        Err(e) => {
+            if turn.take_chat {
+                chat.bridge.lock().await.remove(&connection_id);
+            }
+            // A turn in flight belongs to someone else: leave it running.
+            if !matches!(e, crate::acp::error::AcpError::TurnInProgress) {
+                let _ = chat.conn_mgr.cancel(chat.db, &connection_id).await;
+            }
+            Err(RichMessage::error(format!(
+                "{}{e}",
+                i18n::failed_to_send_message_label(turn.lang)
+            )))
+        }
     }
-
-    RichMessage::info(i18n::message_sent(req.lang))
 }
 
 // ── Quota failover (Telegram) ──
@@ -1548,7 +1611,7 @@ async fn resume_sender_session_and_send_followup(
 /// in-memory table (offers die with the process, which is fine: after a
 /// restart the user simply writes again).
 #[derive(Debug, Clone)]
-struct FailoverOffer {
+pub(crate) struct FailoverOffer {
     channel_id: i32,
     sender_id: String,
     source_conversation_id: i32,
@@ -1750,6 +1813,138 @@ fn build_failover_offer(
     })
 }
 
+/// Who to try, in order: the pressed choice, then the other one on offer unless
+/// it is the agent that just failed. A spent Claude is not worth starting.
+fn successor_candidates(
+    offer: &FailoverOffer,
+    chosen: (AgentType, String),
+    failed_agent: Option<AgentType>,
+    claude_spent: bool,
+) -> Vec<(AgentType, String)> {
+    let other = std::iter::once(offer.primary.clone())
+        .chain(offer.alternative.clone())
+        .filter(|c| *c != chosen && Some(c.0) != failed_agent);
+    std::iter::once(chosen.clone())
+        .chain(other)
+        .filter(|c| !(claude_spent && c.0 == AgentType::ClaudeCode))
+        .collect()
+}
+
+/// Start the successor of `offer` and give it the context. When the chosen
+/// agent cannot start, the other one on offer is tried; when neither can, the
+/// chat stays on the original conversation instead of a dead one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_successor(
+    offer: FailoverOffer,
+    chosen: (AgentType, String),
+    meter: crate::commands::phantom_successor::ClaudeMeter,
+    links: &[super::relay_return::RelayLink],
+    db: &DatabaseConnection,
+    target: &ChannelMessageTarget,
+    manager: &ChatChannelManager,
+    conn_mgr: &ConnectionManager,
+    emitter: &EventEmitter,
+    bridge: &Arc<Mutex<SessionBridge>>,
+    lang: Lang,
+    prefix: &str,
+    data_dir: &Path,
+) -> CommandMessageResult {
+    let es = matches!(lang, Lang::Es);
+    let (channel_id, sender_id) = (offer.channel_id, offer.sender_id.as_str());
+    let source = offer.source_conversation_id;
+    let origin = super::relay_return::origin_of(links, source);
+    // A relay that did nothing has nothing to hand over: use the original, not
+    // a handoff wrapped inside another.
+    let handoff_from = if origin != source
+        && super::relay_return::work_of(db, &[source]).await.is_empty()
+    {
+        origin
+    } else {
+        source
+    };
+
+    // Retire the exhausted session; its conversation stays in history.
+    if let Ok(Some(old)) = command_session_ref(db, bridge, channel_id, sender_id, target).await {
+        let _ = conn_mgr.cancel(db, &old.connection_id).await;
+        bridge.lock().await.remove(&old.connection_id);
+    }
+    let _ = sender_context_service::clear_session(db, channel_id, sender_id).await;
+
+    let failed_agent = conversation_service::get_by_id(db, source)
+        .await
+        .ok()
+        .map(|c| c.agent_type);
+    let candidates = successor_candidates(&offer, chosen, failed_agent, meter.exhausted);
+    let mut tried = Vec::new();
+    let failure = match crate::commands::phantom_handoff::prepare_handoff(db, handoff_from).await {
+        Ok(context) => {
+            let title = format!(
+                "{} #{source} · {}",
+                if es { "Relevo de" } else { "Handoff of" },
+                context.source_title.as_deref().unwrap_or("")
+            );
+            let mut failure = String::new();
+            for (agent_type, model) in candidates {
+                tried.push(super::relay_return::agent_name(agent_type));
+                let result = handle_task_with(
+                    db,
+                    &context.prompt,
+                    channel_id,
+                    sender_id,
+                    target,
+                    manager,
+                    conn_mgr,
+                    emitter,
+                    bridge,
+                    lang,
+                    prefix,
+                    data_dir,
+                    None,
+                    TaskOverrides {
+                        agent_type: Some(agent_type),
+                        model: Some(model),
+                        folder_id: Some(context.folder_id),
+                        title: Some(truncate_title(&title)),
+                        discard_on_failure: true,
+                    },
+                )
+                .await;
+                if result.post_action.is_some() {
+                    return result;
+                }
+                failure = result.message.body;
+            }
+            failure
+        }
+        Err(e) => e.to_string(),
+    };
+
+    let _ = sender_context_service::update_session(db, channel_id, sender_id, Some(origin), None)
+        .await;
+    let mut body = if es {
+        format!(
+            "No hay relevo disponible. El chat sigue en #{origin}: cuando su agente vuelva, \
+             escriba y continúo ahí."
+        )
+    } else {
+        format!(
+            "No relay available. The chat stays on #{origin}: once its agent is back, write \
+             and it continues there."
+        )
+    };
+    if !tried.is_empty() {
+        body.push_str(&format!(
+            "\n{} {}.",
+            if es { "No pudo arrancar:" } else { "Could not start:" },
+            tried.join(", ")
+        ));
+    }
+    if !failure.is_empty() {
+        body.push_str(&format!("\n{failure}"));
+    }
+    CommandMessageResult::current_target(RichMessage::error(body), target)
+}
+
 /// Handle a `fo:<id>:go|alt|wait` button: on go/alt, close the exhausted
 /// session and start the successor with the source conversation's full
 /// context (it becomes the sender's active general chat).
@@ -1809,39 +2004,12 @@ pub async fn handle_failover_callback(
         }
     };
 
-    let context = match crate::commands::phantom_handoff::prepare_handoff(
+    start_successor(
+        offer,
+        (agent_type, model),
+        super::relay_return::claude_meter().await,
+        &super::relay_return::read_links(),
         db,
-        offer.source_conversation_id,
-    )
-    .await
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return CommandMessageResult::current_target(
-                RichMessage::error(format!("{}{e}", i18n::failed_to_start_agent_label(lang))),
-                target,
-            );
-        }
-    };
-
-    // Retire the exhausted session; its conversation stays in history.
-    if let Ok(Some(old)) = command_session_ref(db, bridge, channel_id, sender_id, target).await {
-        let _ = conn_mgr.cancel(db, &old.connection_id).await;
-        bridge.lock().await.remove(&old.connection_id);
-    }
-    let _ = sender_context_service::clear_session(db, channel_id, sender_id).await;
-
-    let title = format!(
-        "{} #{} · {}",
-        if es { "Relevo de" } else { "Handoff of" },
-        offer.source_conversation_id,
-        context.source_title.as_deref().unwrap_or("")
-    );
-    handle_task_with(
-        db,
-        &context.prompt,
-        channel_id,
-        sender_id,
         target,
         manager,
         conn_mgr,
@@ -1850,13 +2018,6 @@ pub async fn handle_failover_callback(
         lang,
         prefix,
         data_dir,
-        None,
-        TaskOverrides {
-            agent_type: Some(agent_type),
-            model: Some(model),
-            folder_id: Some(context.folder_id),
-            title: Some(truncate_title(&title)),
-        },
     )
     .await
 }
@@ -3695,5 +3856,97 @@ mod tests {
 
         assert!(!dropped);
         assert!(bridge.lock().await.find_by_sender(channel_id, "sender-1").is_some());
+    }
+
+    #[test]
+    fn the_fallback_successor_is_never_the_failed_agent_nor_a_spent_claude() {
+        let claude = (AgentType::ClaudeCode, "opus".to_string());
+        let codex = (AgentType::Codex, "gpt".to_string());
+        let open = (AgentType::OpenCode, "free".to_string());
+        let offered = |a: &(AgentType, String), b: &(AgentType, String)| FailoverOffer {
+            channel_id: 1,
+            sender_id: "s".to_string(),
+            source_conversation_id: 1,
+            primary: a.clone(),
+            alternative: Some(b.clone()),
+            created_at: Instant::now(),
+        };
+        let pick = |chosen: &(AgentType, String), offer, spent| {
+            successor_candidates(&offer, chosen.clone(), Some(AgentType::OpenCode), spent)
+        };
+
+        assert_eq!(
+            pick(&codex, offered(&codex, &open), false),
+            vec![codex.clone()]
+        );
+        assert_eq!(
+            pick(&codex, offered(&claude, &codex), false),
+            vec![codex.clone(), claude.clone()]
+        );
+        assert_eq!(
+            pick(&claude, offered(&claude, &codex), true),
+            vec![codex.clone()]
+        );
+        // The button the user pressed is honoured, whatever the agent.
+        assert_eq!(pick(&open, offered(&codex, &open), false)[0], open);
+    }
+
+    #[tokio::test]
+    async fn a_successor_that_cannot_start_leaves_the_chat_on_the_original() {
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_chat_channel(&db).await;
+        let folder_id = seed_folder(&db, "/tmp/codeg-successor-fails").await;
+        let origin = seed_conversation(&db, folder_id, AgentType::ClaudeCode).await;
+        let target = ChannelMessageTarget::telegram_general(channel_id, "-100123");
+        sender_context_service::update_session(
+            &db.conn,
+            channel_id,
+            "sender-1",
+            Some(origin),
+            Some("conn-exhausted".to_string()),
+        )
+        .await
+        .expect("sender context");
+        // Not registered anywhere, so its spawn fails right away.
+        let broken = AgentType::custom("phantom-test-missing").expect("custom agent id");
+        let offer = FailoverOffer {
+            channel_id,
+            sender_id: "sender-1".to_string(),
+            source_conversation_id: origin,
+            primary: (broken, "some-model".to_string()),
+            alternative: None,
+            created_at: Instant::now(),
+        };
+
+        let result = start_successor(
+            offer.clone(),
+            offer.primary.clone(),
+            crate::commands::phantom_successor::ClaudeMeter::default(),
+            &[],
+            &db.conn,
+            &target,
+            &ChatChannelManager::new(),
+            &ConnectionManager::new(),
+            &EventEmitter::Noop,
+            &Arc::new(Mutex::new(SessionBridge::new())),
+            Lang::Es,
+            "/",
+            std::path::Path::new("/tmp/codeg-successor-fails-data"),
+        )
+        .await;
+
+        assert!(result.post_action.is_none());
+        let body = &result.message.body;
+        assert!(body.contains("No hay relevo disponible"), "{body}");
+        assert!(body.contains(&format!("#{origin}")), "{body}");
+        let ctx = sender_context_service::get_or_create(&db.conn, channel_id, "sender-1")
+            .await
+            .expect("ctx");
+        assert_eq!(ctx.current_conversation_id, Some(origin));
+        assert_eq!(ctx.current_connection_id, None);
+        let all = conversation_service::list_all(&db.conn, None, None, None, None, None, false)
+            .await
+            .expect("list");
+        assert_eq!(all.len(), 1, "no empty relay conversation is left behind");
     }
 }

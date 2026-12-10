@@ -26,6 +26,9 @@ struct Inner {
     command_tx: mpsc::Sender<IncomingCommand>,
     command_rx: Mutex<Option<mpsc::Receiver<IncomingCommand>>>,
     broadcaster: Mutex<Option<Arc<WebEventBroadcaster>>>,
+    /// The chat sessions, shared by the dispatcher, the event subscribers and
+    /// the endpoints that put a turn into a chat's conversation.
+    session_bridge: Arc<Mutex<SessionBridge>>,
 }
 
 pub struct ChatChannelManager {
@@ -47,6 +50,7 @@ impl ChatChannelManager {
                 command_tx,
                 command_rx: Mutex::new(Some(command_rx)),
                 broadcaster: Mutex::new(None),
+                session_bridge: Arc::new(Mutex::new(SessionBridge::new())),
             }),
         }
     }
@@ -56,6 +60,10 @@ impl ChatChannelManager {
         Self {
             inner: self.inner.clone(),
         }
+    }
+
+    pub fn session_bridge(&self) -> Arc<Mutex<SessionBridge>> {
+        self.inner.session_bridge.clone()
     }
 
     pub fn command_sender(&self) -> mpsc::Sender<IncomingCommand> {
@@ -473,7 +481,7 @@ impl ChatChannelManager {
         let db_conn2 = db_conn.clone();
 
         // Create shared session bridge
-        let bridge = Arc::new(Mutex::new(SessionBridge::new()));
+        let bridge = self.session_bridge();
 
         // Spawn event subscriber
         let manager_for_events = self.clone_ref();

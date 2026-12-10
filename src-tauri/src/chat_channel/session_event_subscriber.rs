@@ -129,6 +129,9 @@ async fn handle_acp_envelope(
 ) {
     let connection_id = envelope.connection_id.as_str();
 
+    // Whether this very event says the agent ran out of quota.
+    let mut quota_hit = false;
+
     // Quota failover: when a chat session's agent runs out of tokens, offer
     // the best measured successor with buttons (the handoff itself happens
     // only when the user accepts). Normal failure handling below still runs.
@@ -149,9 +152,15 @@ async fn handle_acp_envelope(
             })
         };
         if let Some((channel_id, sender_id, target, conv_id, agent_type)) = session {
-            if let Some(hit) =
-                crate::acp::model_limits::detect_limit(agent_type, &envelope.payload)
-            {
+            let hit = crate::acp::model_limits::detect_limit(agent_type, &envelope.payload);
+            quota_hit = hit.is_some();
+            // A session the sender already left does not relay their chat.
+            let hit = if holds_chat(db, &target, &sender_id, connection_id, conv_id).await {
+                hit
+            } else {
+                None
+            };
+            if let Some(hit) = hit {
                 let lang = get_lang(db).await;
                 use crate::chat_channel::session_commands::FailoverProposal;
                 match crate::chat_channel::session_commands::failover_offer_message(
@@ -190,12 +199,25 @@ async fn handle_acp_envelope(
                     // Todos sin cuota: un solo aviso y la reanudación programada,
                     // en vez de callar (o de encadenar relevos al mismo agente).
                     FailoverProposal::NoSuccessor { earliest_reset } => {
+                        let (conversation, agent) =
+                            crate::chat_channel::relay_return::retreat_dead_relay(
+                                db,
+                                conn_mgr,
+                                bridge,
+                                channel_id,
+                                &sender_id,
+                                conv_id,
+                                agent_type,
+                                &target,
+                                manager,
+                            )
+                            .await;
                         crate::chat_channel::nexus_chat::handle_all_exhausted(
                             db,
                             &sender_id,
                             connection_id,
-                            conv_id,
-                            agent_type,
+                            conversation,
+                            agent,
                             earliest_reset,
                             &target,
                             manager,
@@ -875,7 +897,47 @@ async fn handle_acp_envelope(
                     crate::db::entities::conversation::ConversationStatus::Cancelled,
                 )
                 .await;
-                clear_session_route(db, channel_id, &sender_id, &target).await;
+                if !holds_chat(db, &target, &sender_id, connection_id, conv_id).await {
+                    return;
+                }
+                if target.is_telegram_forum_topic() {
+                    clear_session_route(db, channel_id, &sender_id, &target).await;
+                } else if let Some(origin) = crate::chat_channel::relay_return::retreat_to_origin(
+                    db,
+                    conn_mgr,
+                    bridge,
+                    &crate::chat_channel::relay_return::read_links(),
+                    channel_id,
+                    &sender_id,
+                    conv_id,
+                )
+                .await
+                {
+                    let notice = format!(
+                        "El relevo #{conv_id} no puede seguir. El chat vuelve a #{origin}: su \
+                         próximo mensaje continúa ahí."
+                    );
+                    let _ = manager
+                        .send_to_target(&target, &RichMessage::info(notice))
+                        .await;
+                } else if quota_hit
+                    && crate::chat_channel::session_commands::is_general_chat_channel(
+                        db, channel_id,
+                    )
+                    .await
+                {
+                    // Out of quota is not a broken conversation: keep it.
+                    let _ = sender_context_service::update_session(
+                        db,
+                        channel_id,
+                        &sender_id,
+                        Some(conv_id),
+                        None,
+                    )
+                    .await;
+                } else {
+                    clear_session_route(db, channel_id, &sender_id, &target).await;
+                }
             }
         }
 
@@ -892,6 +954,9 @@ async fn handle_acp_envelope(
                     let conv_id = session.conversation_id;
                     drop(guard);
 
+                    if !holds_chat(db, &target, &sender_id, connection_id, conv_id).await {
+                        return;
+                    }
                     // General chat outlives its connection (restart, reboot,
                     // idle teardown): keep the conversation, drop only the
                     // dead connection, so the next message resumes it.
@@ -918,6 +983,26 @@ async fn handle_acp_envelope(
 
         _ => {}
     }
+}
+
+/// Whether `connection_id` is still the session the sender's chat runs on.
+/// A forum topic is bound to its own session, so it always is.
+async fn holds_chat(
+    db: &DatabaseConnection,
+    target: &ChannelMessageTarget,
+    sender_id: &str,
+    connection_id: &str,
+    conversation_id: i32,
+) -> bool {
+    target.is_telegram_forum_topic()
+        || crate::chat_channel::relay_return::is_current_route(
+            db,
+            target.channel_id,
+            sender_id,
+            connection_id,
+            conversation_id,
+        )
+        .await
 }
 
 async fn flush_progress(
@@ -2709,5 +2794,168 @@ mod auto_approve_tests {
 
         assert_eq!(answered_option(&mut rx), None);
         assert_eq!(pending_request_id(&bridge).await.as_deref(), Some("req-1"));
+    }
+}
+
+#[cfg(test)]
+mod left_session_tests {
+    //! The bridge can hold more than one session per sender: the one the chat
+    //! points at and the ones the user left with `/resume` or a relay. Those
+    //! must not move the chat.
+    use super::*;
+    use crate::chat_channel::session_bridge::ActiveSession;
+    use crate::db::service::chat_channel_service;
+    use crate::db::test_helpers;
+    use crate::models::agent::AgentType;
+
+    struct Chat {
+        db: crate::db::AppDatabase,
+        bridge: Arc<Mutex<SessionBridge>>,
+        channel_id: i32,
+        current: i32,
+        left: i32,
+    }
+
+    /// The chat is on `current` (conn-current); `left` (conn-left) is still in
+    /// the bridge.
+    async fn chat() -> Chat {
+        let db = test_helpers::fresh_in_memory_db().await;
+        let channel_id = chat_channel_service::create(
+            &db.conn,
+            "Telegram test".to_string(),
+            "telegram".to_string(),
+            serde_json::json!({ "chat_id": "-100123" }).to_string(),
+            true,
+            false,
+            None,
+        )
+        .await
+        .expect("channel")
+        .id;
+        let folder_id = test_helpers::seed_folder(&db, "/tmp/codeg-left-session").await;
+        let current = test_helpers::seed_conversation(&db, folder_id, AgentType::ClaudeCode).await;
+        let left = test_helpers::seed_conversation(&db, folder_id, AgentType::OpenCode).await;
+        let bridge = Arc::new(Mutex::new(SessionBridge::new()));
+        for (connection_id, conversation_id) in [("conn-current", current), ("conn-left", left)] {
+            bridge.lock().await.register(
+                connection_id.to_string(),
+                ActiveSession {
+                    channel_id,
+                    sender_id: "sender-1".to_string(),
+                    target: ChannelMessageTarget::telegram_general(channel_id, "-100123"),
+                    conversation_id,
+                    connection_id: connection_id.to_string(),
+                    agent_type: AgentType::OpenCode,
+                    content_buffer: String::new(),
+                    tool_calls: Vec::new(),
+                    tool_call_inputs: std::collections::HashMap::new(),
+                    delegation_rendered: std::collections::HashSet::new(),
+                    last_flushed: Instant::now(),
+                    pending_prompt: None,
+                    permission_pending: None,
+                    pending_voice_reply_lang: None,
+                },
+            );
+        }
+        sender_context_service::update_session(
+            &db.conn,
+            channel_id,
+            "sender-1",
+            Some(current),
+            Some("conn-current".to_string()),
+        )
+        .await
+        .expect("sender context");
+        Chat {
+            db,
+            bridge,
+            channel_id,
+            current,
+            left,
+        }
+    }
+
+    async fn deliver(chat: &Chat, payload: AcpEvent) {
+        handle_acp_envelope(
+            &EventEnvelope {
+                seq: 1,
+                connection_id: "conn-left".to_string(),
+                payload,
+            },
+            &chat.bridge,
+            &ChatChannelManager::new(),
+            &ConnectionManager::new(),
+            &chat.db.conn,
+            &EventEmitter::Noop,
+        )
+        .await;
+    }
+
+    async fn route(chat: &Chat) -> (Option<i32>, Option<String>) {
+        let ctx = sender_context_service::get_or_create(&chat.db.conn, chat.channel_id, "sender-1")
+            .await
+            .expect("ctx");
+        (ctx.current_conversation_id, ctx.current_connection_id)
+    }
+
+    fn error(message: &str, terminal: bool) -> AcpEvent {
+        AcpEvent::Error {
+            message: message.into(),
+            agent_type: "open_code".into(),
+            code: None,
+            details: None,
+            terminal,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_left_session_disconnecting_does_not_take_the_chat_back() {
+        let c = chat().await;
+        deliver(
+            &c,
+            AcpEvent::StatusChanged {
+                status: ConnectionStatus::Disconnected,
+            },
+        )
+        .await;
+        assert_eq!(
+            route(&c).await,
+            (Some(c.current), Some("conn-current".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_left_session_failing_does_not_clear_the_chat() {
+        let c = chat().await;
+        deliver(&c, error("transport closed", true)).await;
+        assert_eq!(
+            route(&c).await,
+            (Some(c.current), Some("conn-current".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_left_session_running_out_of_quota_does_not_relay_the_chat() {
+        let c = chat().await;
+        deliver(
+            &c,
+            error(
+                "Internal error: Free usage limit reached. Connect a provider",
+                false,
+            ),
+        )
+        .await;
+        assert_eq!(
+            route(&c).await,
+            (Some(c.current), Some("conn-current".to_string()))
+        );
+        let scheduled = crate::commands::quota_resume::list_core(&c.db.conn)
+            .await
+            .expect("schedules");
+        assert!(
+            scheduled.is_empty(),
+            "no resume for a conversation the chat is not on (#{})",
+            c.left
+        );
     }
 }
