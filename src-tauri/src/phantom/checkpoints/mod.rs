@@ -21,7 +21,9 @@
 
 pub mod git;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -64,7 +66,17 @@ const REF_ROOT: &str = "refs/phantom/checkpoints";
 static DB: OnceLock<DatabaseConnection> = OnceLock::new();
 
 pub fn install_db(conn: DatabaseConnection) {
+    crate::acp::phantom_hooks::install_before_prompt(prompt_hook);
     let _ = DB.set(conn);
+}
+
+/// [`before_prompt`] in the shape `acp::phantom_hooks` takes.
+fn prompt_hook<'a>(
+    state: &'a Arc<RwLock<SessionState>>,
+    message_id: Option<&'a str>,
+    blocks: &'a [PromptInputBlock],
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    Box::pin(before_prompt(state, message_id, blocks))
 }
 
 /// Serializes restores: two overlapping restores of one repo would each

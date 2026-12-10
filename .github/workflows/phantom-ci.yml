@@ -78,10 +78,12 @@ jobs:
           mkdir -p out
           printf '<!doctype html><html><body></body></html>\n' > out/index.html
 
+      # Since v0.53.0 the code is split into workspace crates: without
+      # --workspace only the root package is tested and linted.
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --features test-utils --lib
+        run: cargo test --workspace --lib --bins --features codeg/test-utils,codeg-history/test-utils
 
       - name: cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --features test-utils -- -D warnings
+        run: cargo clippy --workspace --all-targets --features codeg/test-utils,codeg-history/test-utils -- -D warnings

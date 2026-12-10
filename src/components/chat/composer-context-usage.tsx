@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl"
 import { useConnectionStore } from "@/contexts/acp-connections-context"
 import { useTabStore } from "@/contexts/tab-context"
 import { useConversationRuntimeStore } from "@/stores/conversation-runtime-store"
+import { ComposerUsageLimits } from "@/components/usage-limits/composer-usage-limits"
+import type { AgentType } from "@/lib/types"
 import { formatTokenCount } from "@/lib/token-format"
 import { formatContextWindowPercent } from "@/lib/context-window"
 import {
@@ -19,7 +21,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ContextBreakdownSection } from "@/components/phantom/context-breakdown-section"
-import type { AgentType } from "@/lib/types"
 
 const ICON_RADIUS = 6
 const ICON_CENTER = 8
@@ -32,16 +33,19 @@ const ICON_CIRCUMFERENCE = 2 * Math.PI * ICON_RADIUS
  * window comes from that tab's connection (`contextKey`), and the fallback /
  * token breakdown from that conversation's own runtime-store session stats — so
  * every loaded/tiled composer shows its own context, not the active one's.
+ *
+ * With `agentType`, the popover ends with the limits of the account that
+ * agent draws on.
  */
 export function ComposerContextUsage({
   tabId,
-  agentType,
+  agentType = null,
   isPrompting = false,
   onSendCommand,
 }: {
   tabId: string | null
-  /** Phantom: Claude Code sessions get the `/context` breakdown section. */
   agentType?: AgentType | null
+  /** Phantom: Claude Code sessions get the `/context` breakdown section. */
   isPrompting?: boolean
   onSendCommand?: (text: string) => void
 }) {
@@ -323,6 +327,7 @@ export function ComposerContextUsage({
             onSendCommand={onSendCommand}
           />
         ) : null}
+        {agentType ? <ComposerUsageLimits agentType={agentType} /> : null}
       </PopoverContent>
     </Popover>
   )

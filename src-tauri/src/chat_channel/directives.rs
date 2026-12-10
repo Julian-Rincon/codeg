@@ -4,7 +4,7 @@
 //!
 //! An agent's final turn text for a Telegram-originated conversation can ask
 //! Codeg to attach a file by writing one directive line (see the chat
-//! preamble in [`super::chat_preamble`]). The reply hook in
+//! preamble in [`crate::chat_channel::chat_preamble`]). The reply hook in
 //! `session_event_subscriber` strips every directive out of the text before
 //! it is shown to the user and attempts to upload each referenced file
 //! separately. Parsing never touches the filesystem; validation

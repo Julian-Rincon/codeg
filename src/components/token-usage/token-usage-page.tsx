@@ -203,6 +203,16 @@ export function TokenUsagePageTitle() {
   return <WorkbenchPageTitle title={t("title")} />
 }
 
+/** The page: the usage dashboard below. Subscription limits have a route of
+ *  their own (`usageLimits`). */
+export function TokenUsagePage() {
+  return (
+    <div className="h-full min-h-0">
+      <TokenUsageView />
+    </div>
+  )
+}
+
 /** One cell of the connected stats strip under the hero. */
 function StatCell({
   label,
@@ -336,7 +346,7 @@ type TokenUsageTab = "dashboard" | "models"
  * Usage dashboard plus the measured per-model scorecard. The two views share
  * the synced `token_usage_turn` facts, so they live under one page as tabs.
  */
-export function TokenUsagePage() {
+function TokenUsageView() {
   const t = useTranslations("TokenUsage")
   const [tab, setTab] = useState<TokenUsageTab>("dashboard")
   return (

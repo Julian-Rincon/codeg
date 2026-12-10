@@ -2558,7 +2558,7 @@ export function MessageInput({
             <div className="flex shrink-0 items-center gap-3 pe-[calc(var(--spacing)*2+1px)]">
               <ComposerContextUsage
                 tabId={attachmentTabId ?? null}
-                agentType={agentType}
+                agentType={agentType ?? null}
                 isPrompting={isPrompting}
                 onSendCommand={sendComposerCommand}
               />

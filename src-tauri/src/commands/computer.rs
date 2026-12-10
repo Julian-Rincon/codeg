@@ -61,7 +61,7 @@ use crate::acp::computer_tools::{
     stale_capture_note, stale_snapshot_note, ClipboardOp, ComputerActOutcome, ComputerAppsOutcome,
     ComputerCaptureOutcome, ComputerClipboardOutcome, ComputerLaunchOutcome,
     ComputerSnapshotOutcome, ComputerToolAccess, ComputerToolsConfig, ComputerToolsRuntimeConfig,
-    ComputerVerifyOutcome, ComputerWindowsOutcome, InputPolicy, SnapshotRequest, BAD_FRAME_NOTE,
+    ComputerVerifyOutcome, ComputerWindowsOutcome, SnapshotRequest, BAD_FRAME_NOTE,
     CLIPBOARD_NOT_YOURS_NOTE, CLIPBOARD_OFF_NOTE, CLIPBOARD_WRITTEN_NOTE, DEFAULT_MAX_DIMENSION,
     DEFAULT_SNAPSHOT_MAX_CHARS, DESKTOP_CHORD_NOTE, DOUBLE_CLICK_MODIFIERS_NOTE,
     DRAG_MODIFIERS_NOTE, ERROR_ACTION_FAILED, ERROR_BACKGROUND_UNAVAILABLE, ERROR_BLOCKED,
@@ -730,7 +730,7 @@ impl ComputerService {
         if !(config.auto_screen_d1 && config.enabled && config.screen_enabled) {
             return;
         }
-        if !crate::computer::helper::screen::screen_offered_platform() {
+        if !crate::computer::platform::screen_offered_platform() {
             return;
         }
         let since = self.stop_count();
@@ -1027,7 +1027,7 @@ impl ComputerService {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
         if level != GrantLevel::None {
-            if !crate::computer::helper::screen::screen_offered_platform() {
+            if !crate::computer::platform::screen_offered_platform() {
                 return Err(AppCommandError::configuration_invalid(
                     "the entire screen is not offered here; share windows or applications instead",
                 ));
@@ -1391,7 +1391,7 @@ impl ComputerService {
                         target_id: SCREEN_TARGET_ID.to_string(),
                         level: screen.level,
                     }),
-                    input: Some(InputPolicy::of(&config)),
+                    input: Some(config.input_policy()),
                     error: None,
                     note: None,
                 }
@@ -2423,7 +2423,7 @@ pub async fn computer_status_core(
         permissions,
         codeg: codeg_tcc(),
         shared: service.targets.shared(),
-        screen_offered: crate::computer::helper::screen::screen_offered_platform() && config.screen_enabled,
+        screen_offered: crate::computer::platform::screen_offered_platform() && config.screen_enabled,
     })
 }
 

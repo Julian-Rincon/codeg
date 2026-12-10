@@ -197,7 +197,7 @@ async fn read_meta(db: &std::path::Path, key: &str) -> Option<String> {
     let url = format!("sqlite:{}?mode=ro", db.to_string_lossy());
     let conn = Database::connect(url).await.ok()?;
     let row = conn
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT value FROM app_metadata WHERE key = ? AND deleted_at IS NULL LIMIT 1",
             [key.into()],

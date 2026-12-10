@@ -185,14 +185,16 @@ export function ContextCompactionCard({ state, meta, summary }: Props) {
   const format = useFormatter()
   const [summaryOpen, setSummaryOpen] = useState(false)
   const summaryId = useId()
-  const isRunning = state === "input-streaming" || state === "input-available"
   const payload = contextCompactionPayload(meta)
+  const cancelled = payload?.cancelled === true
+  const isRunning =
+    !cancelled && (state === "input-streaming" || state === "input-available")
   const before =
     readNumber(meta, "tokensBefore") ?? readNumber(payload, "preTokens")
   const after =
     readNumber(meta, "tokensAfter") ?? readNumber(payload, "postTokens")
   const errorText = readText(payload, "error")
-  const failed = errorText !== null || state === "output-error"
+  const failed = !cancelled && (errorText !== null || state === "output-error")
   const duration = formatDuration(readNumber(payload, "durationMs"))
   // Trigger and error ride in the tooltip rather than inline prose — they
   // answer "why did this happen", which is a second-order question next to the
@@ -205,16 +207,18 @@ export function ContextCompactionCard({ state, meta, summary }: Props) {
   // Only show the delta when it's a real reduction — a no-op (before === after)
   // would read as a bug, so fall back to the plain label there and for codex
   // (which sends no counts).
-  const label = failed
-    ? t("failed")
-    : isRunning
-      ? t("compacting")
-      : before !== null && after !== null && before !== after
-        ? t("compactedTokens", {
-            before: format.number(before),
-            after: format.number(after),
-          })
-        : t("compacted")
+  const label = cancelled
+    ? t("cancelled")
+    : failed
+      ? t("failed")
+      : isRunning
+        ? t("compacting")
+        : before !== null && after !== null && before !== after
+          ? t("compactedTokens", {
+              before: format.number(before),
+              after: format.number(after),
+            })
+          : t("compacted")
   const summaryText =
     typeof summary === "string" && summary.trim().length > 0 ? summary : null
   // `ws-msg-scope`: its hairlines are the transcript's, which a workspace
@@ -229,7 +233,7 @@ export function ContextCompactionCard({ state, meta, summary }: Props) {
       >
         <Archive className="size-3.5" />
         <span className={isRunning ? "animate-pulse" : undefined}>{label}</span>
-        {!failed && !isRunning && duration ? (
+        {!cancelled && !failed && !isRunning && duration ? (
           <span className="text-muted-foreground/60">· {duration}</span>
         ) : null}
       </div>

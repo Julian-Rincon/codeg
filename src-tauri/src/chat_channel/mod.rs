@@ -1,6 +1,6 @@
 pub mod agenda_tap;
 pub mod backends;
-pub mod chat_preamble;
+pub use codeg_history::chat_preamble;
 pub mod command_dispatcher;
 pub mod command_handlers;
 pub mod compact;
@@ -24,5 +24,5 @@ pub mod session_event_subscriber;
 pub mod speech_service;
 pub mod tool_detail;
 pub mod traits;
-pub mod types;
+pub use codeg_core::chat_channel::types;
 pub mod webhook;
