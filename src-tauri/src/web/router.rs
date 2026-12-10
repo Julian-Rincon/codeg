@@ -2289,6 +2289,10 @@ pub fn build_router_with_srn(
             post(handlers::phantom::phantom_handoff),
         )
         .route(
+            "/phantom_relay_return",
+            post(handlers::phantom::phantom_relay_return),
+        )
+        .route(
             "/phantom_memory_list",
             post(handlers::phantom_memory::phantom_memory_list),
         )

@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
+use crate::chat_channel::relay_return::{self, RelayChat, VerdictOutcome};
 use crate::commands::phantom_checkpoints::{
     phantom_checkpoint_preview_core, phantom_checkpoint_restore_core,
 };
@@ -45,6 +46,43 @@ pub async fn phantom_successor(
     )
     .await?;
     Ok(Json(resp))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhantomRelayReturnParams {
+    pub conversation_id: i32,
+    #[serde(default)]
+    pub relay_ids: Vec<i32>,
+    pub verdict: String,
+}
+
+/// `POST /api/phantom_relay_return` — body `{"conversationId":440,
+/// "relayIds":[441,442],"verdict":"…"}`. NEXUS's judge hands over what it
+/// found: it becomes a turn in the original conversation, goes out on the chat
+/// and the chat stays there. See `chat_channel::relay_return`.
+pub async fn phantom_relay_return(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<PhantomRelayReturnParams>,
+) -> Result<Json<VerdictOutcome>, AppCommandError> {
+    let bridge = state.chat_channel_manager.session_bridge();
+    let chat = RelayChat {
+        db: &state.db.conn,
+        conn_mgr: &state.connection_manager,
+        emitter: &state.emitter,
+        bridge: &bridge,
+        data_dir: &state.data_dir,
+    };
+    let outcome = relay_return::deliver_verdict(
+        &chat,
+        &state.chat_channel_manager,
+        &relay_return::read_all_links(),
+        params.conversation_id,
+        &params.relay_ids,
+        &params.verdict,
+    )
+    .await?;
+    Ok(Json(outcome))
 }
 
 #[derive(Deserialize)]
