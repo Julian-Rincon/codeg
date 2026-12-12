@@ -184,6 +184,7 @@ mod tests {
             disabled_agents: Vec::new(),
             assistant_support: AssistantSupportProbe::default(),
             result_schema: Default::default(),
+            routing_guide_file: None,
         }
     }
 
