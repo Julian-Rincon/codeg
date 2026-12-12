@@ -346,8 +346,9 @@ interface MessageInputProps {
   /** Stable runtime session key (`effectiveConversationId`), used ONLY to
    *  scope the voice-live overlay's live-text subscription — a leaf-level
    *  read of the runtime store, never a value the parent re-renders on. See
-   *  `useLiveAssistantText`. */
-  conversationId?: number | null
+   *  `useLiveAssistantText`. Distinct from `conversationId` (the database id
+   *  the composer drafts are scoped to). */
+  voiceConversationId?: number | null
   /** A permission/question/plan-approval is currently blocking the agent —
    *  drives the voice overlay's spoken + visible cue. */
   awaitingUserAction?: boolean
@@ -428,6 +429,7 @@ export function MessageInput({
   getSentHistory,
   tall = false,
   conversationId,
+  voiceConversationId = null,
   awaitingUserAction = false,
   agentName,
 }: MessageInputProps) {
@@ -523,7 +525,7 @@ export function MessageInput({
   const [voicePortalTarget, setVoicePortalTarget] =
     useState<HTMLElement | null>(null)
   const liveAssistantText = useLiveAssistantText(
-    conversationId,
+    voiceConversationId,
     voiceOverlayOpen
   )
   const voiceLive = useVoiceLive({
@@ -542,7 +544,7 @@ export function MessageInput({
     codeBlockNote: t("voice.codeBlockNote"),
     permissionCue: t("voice.permissionCue"),
     persona: agentType ?? null,
-    conversationId,
+    conversationId: voiceConversationId,
   })
   const openVoiceLive = useCallback(() => {
     setVoiceOverlayOpen(true)

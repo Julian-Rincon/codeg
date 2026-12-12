@@ -497,6 +497,7 @@ pub async fn phantom_handoff_core(
     let owner_label = format!("phantom-handoff:{conversation_id}");
     let connection_id = connection_manager
         .spawn_agent(
+            crate::acp::ext_launch::LaunchPurpose::Session,
             target_agent_type,
             Some(folder.path.clone()),
             None,
@@ -519,6 +520,9 @@ pub async fn phantom_handoff_core(
             None,
         )
         .await
+        .map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?
+        // A refused or rerouted send is the error it stands in for.
+        .into_result()
         .map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?
         .ok_or_else(|| {
             AppCommandError::task_execution_failed(

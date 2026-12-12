@@ -3275,7 +3275,7 @@ const ConversationTabView = memo(function ConversationTabView({
       pendingQuestion={conn.pendingQuestion}
       pendingAskQuestion={conn.pendingAskQuestion}
       pendingPlanApproval={conn.pendingPlanApproval}
-      conversationId={effectiveConversationId}
+      voiceConversationId={effectiveConversationId}
       // Same four fields as the dialogs above, collapsed to a boolean cue for
       // the voice-live overlay ("I need your permission on screen").
       awaitingUserAction={Boolean(
@@ -3457,7 +3457,7 @@ const ConversationTabView = memo(function ConversationTabView({
                 availableCommands={connectionCommands}
                 attachmentTabId={tabId}
                 draftStorageKey={draftStorageKey}
-                conversationId={effectiveConversationId}
+                voiceConversationId={effectiveConversationId}
                 awaitingUserAction={Boolean(
                   conn.pendingPermission ||
                   conn.pendingQuestion ||

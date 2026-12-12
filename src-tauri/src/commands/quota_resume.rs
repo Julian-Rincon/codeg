@@ -426,8 +426,11 @@ impl ResumeEffects for ConnectionManagerEffects {
                 vec![PromptInputBlock::Text {
                     text: RESUME_PROMPT.to_string(),
                 }],
+                // A scheduled resume nobody typed: an automation's origin.
+                crate::acp::prompt_admission::PromptSource::automation(),
             )
             .await
+            .and_then(|outcome| outcome.into_result().map(|_| ()))
             .map_err(|e| e.to_string())
     }
 
@@ -463,6 +466,7 @@ impl ResumeEffects for ConnectionManagerEffects {
         let connection_id = self
             .manager
             .spawn_agent(
+                crate::acp::ext_launch::LaunchPurpose::Session,
                 conv.agent_type,
                 Some(folder.path.clone()),
                 conv.external_id.clone(),
@@ -477,7 +481,7 @@ impl ResumeEffects for ConnectionManagerEffects {
 
         if let Err(e) = self
             .manager
-            .send_prompt_linked(
+            .send_prompt_linked_with_message_id(
                 &self.db,
                 &connection_id,
                 vec![PromptInputBlock::Text {
@@ -486,8 +490,13 @@ impl ResumeEffects for ConnectionManagerEffects {
                 Some(folder.id),
                 Some(conversation_id),
                 None,
+                None,
+                // Same origin as `send_resume`: a scheduled resume, not a person.
+                crate::acp::prompt_admission::PromptSource::automation(),
             )
             .await
+            // A refused or rerouted send is the error it stands in for.
+            .and_then(|outcome| outcome.into_result())
         {
             let _ = self.manager.cancel(&self.db.conn, &connection_id).await;
             return Err(e.to_string());

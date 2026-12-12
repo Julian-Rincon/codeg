@@ -463,6 +463,7 @@ async fn dispatch_command(
                 .map(|(message, target)| (DispatchMessage::Rich(message), target))
                 .collect(),
             post_action: result.post_action,
+            settlement: None,
         };
     }
     if let Some(data) = callback_data {
@@ -584,6 +585,7 @@ async fn dispatch_command(
                         .map(|(message, target)| (DispatchMessage::Rich(message), target))
                         .collect(),
                     post_action: result.post_action,
+                    settlement: None,
                 };
             }
             return DispatchResponse::current(command_handlers::handle_help(prefix, lang), target);

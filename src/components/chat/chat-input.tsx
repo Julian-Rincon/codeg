@@ -104,6 +104,8 @@ interface ChatInputProps {
   onInjectConsumed?: () => void
   /** Pass-through: see `MessageInput.conversationId`. */
   conversationId?: number | null
+  /** Pass-through: see `MessageInput.voiceConversationId`. */
+  voiceConversationId?: number | null
   /** Drop the input's own horizontal padding when an ancestor already supplies
    *  the gutter (the welcome column wraps this in its own `px-4`). */
   flush?: boolean
@@ -161,6 +163,7 @@ export const ChatInput = memo(function ChatInput({
   injectContent,
   onInjectConsumed,
   conversationId,
+  voiceConversationId,
   flush = false,
   tall = false,
   awaitingUserAction,
@@ -263,6 +266,7 @@ export const ChatInput = memo(function ChatInput({
         injectContent={injectContent}
         onInjectConsumed={onInjectConsumed}
         conversationId={conversationId}
+        voiceConversationId={voiceConversationId}
         awaitingUserAction={awaitingUserAction}
         agentName={agentName}
         placeholder={

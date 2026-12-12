@@ -167,6 +167,8 @@ interface ConversationShellProps {
   onInjectConsumed?: () => void
   /** Pass-through: see `MessageInput.conversationId`. */
   conversationId?: number | null
+  /** Pass-through: see `MessageInput.voiceConversationId`. */
+  voiceConversationId?: number | null
   /** Pass-through: see `MessageInput.awaitingUserAction`. */
   awaitingUserAction?: boolean
   /** Give the chat column drag handles on its edges (`ChatWidthHandles`) and
@@ -241,6 +243,7 @@ export function ConversationShell({
   injectContent,
   onInjectConsumed,
   conversationId,
+  voiceConversationId,
   awaitingUserAction,
   resizableWidth = false,
 }: ConversationShellProps) {
@@ -382,6 +385,7 @@ export function ConversationShell({
               injectContent={injectContent}
               onInjectConsumed={onInjectConsumed}
               conversationId={conversationId}
+              voiceConversationId={voiceConversationId}
               awaitingUserAction={awaitingUserAction}
             />
           </div>

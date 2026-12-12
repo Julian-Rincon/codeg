@@ -492,7 +492,7 @@ pub async fn auto_failover(
     };
     if let Some(action) = result.post_action {
         if let Some((message, to)) =
-            super::session_commands::handle_post_action(action, db, conn_mgr, bridge).await
+            super::session_commands::handle_post_action(action, db, conn_mgr, bridge, emitter).await
         {
             let _ = manager.send_to_target(&to, &message).await;
             // El relevo no recibió nada: el chat no se queda sin conversación.
