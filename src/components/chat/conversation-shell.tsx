@@ -8,6 +8,7 @@ import type {
   PlanApprovalAnswer,
   PromptCapabilitiesInfo,
   PromptDraft,
+  PromptHandle,
   PromptInputBlock,
   QuestionAnswer,
   SessionConfigOptionInfo,
@@ -67,6 +68,8 @@ interface ConversationShellProps {
   onFocus: () => void
   onSend: (draft: PromptDraft, modeId?: string | null) => void
   onCancel: () => void
+  /** Pass-through: see `MessageInput.isAdmitting`. */
+  admitting?: boolean
   onRespondPermission: (requestId: string, optionId: string) => void
   onAnswerQuestion: (answer: string) => void
   onAnswerAskQuestion: (
@@ -121,7 +124,13 @@ interface ConversationShellProps {
    *  active tab only). Threaded straight through to the composer. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
-  onEnqueue?: (draft: PromptDraft, modeId: string | null) => void
+  /** Pass-through: see `MessageInput.onEnqueue` (the third argument carries
+   *  the handle of a prompt the backend holds). */
+  onEnqueue?: (
+    draft: PromptDraft,
+    modeId: string | null,
+    opts?: { promptHandle?: PromptHandle | null }
+  ) => void
   onQueueReorder?: (items: QueuedMessage[]) => void
   onQueueEdit?: (id: string) => void
   onQueueDelete?: (id: string) => void
@@ -185,6 +194,7 @@ export function ConversationShell({
   onFocus,
   onSend,
   onCancel,
+  admitting = false,
   onRespondPermission,
   onAnswerQuestion,
   onAnswerAskQuestion,
@@ -335,6 +345,7 @@ export function ConversationShell({
               onFocus={onFocus}
               onSend={onSend}
               onCancel={onCancel}
+              admitting={admitting}
               modes={modes}
               configOptions={configOptions}
               modeLoading={modeLoading}

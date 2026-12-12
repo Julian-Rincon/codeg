@@ -48,6 +48,7 @@ import { MentionPanelSettingsSection } from "@/components/settings/mention-panel
 import { MemoryQuickAddSettingsSection } from "@/components/phantom/memory-quick-add-settings"
 import { NotificationSoundSettingsSection } from "@/components/settings/notification-sound-settings"
 import { WindowAttentionSettingsSection } from "@/components/settings/window-attention-settings"
+import { ExperimentalSettingsSection } from "@/components/extensions/experimental-settings-section"
 
 const TERMINAL_SHELL_OPTION_SYSTEM = "system"
 const TERMINAL_SHELL_OPTION_CUSTOM = "custom"
@@ -531,6 +532,9 @@ export function GeneralSettings() {
         <WindowAttentionSettingsSection />
 
         <NotificationSoundSettingsSection />
+
+        {/* Last on the page: features still settling. */}
+        <ExperimentalSettingsSection />
       </div>
     </ScrollArea>
   )

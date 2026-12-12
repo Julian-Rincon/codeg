@@ -6,7 +6,7 @@ use sea_orm::DatabaseConnection;
 use tokio::sync::{mpsc, Mutex};
 
 use super::error::ChatChannelError;
-use super::session_bridge::SessionBridge;
+use super::session_bridge::{ImConnections, SessionBridge};
 use super::traits::ChatChannelBackend;
 use super::types::*;
 use crate::acp::manager::ConnectionManager;
@@ -29,6 +29,9 @@ struct Inner {
     /// The chat sessions, shared by the dispatcher, the event subscribers and
     /// the endpoints that put a turn into a chat's conversation.
     session_bridge: Arc<Mutex<SessionBridge>>,
+    /// The connections the IM sessions drive (plan deltas D11), kept by the
+    /// session bridge `start_background` builds.
+    im_connections: ImConnections,
 }
 
 pub struct ChatChannelManager {
@@ -44,15 +47,29 @@ impl Default for ChatChannelManager {
 impl ChatChannelManager {
     pub fn new() -> Self {
         let (command_tx, command_rx) = mpsc::channel(256);
+        let im_connections = ImConnections::default();
         Self {
             inner: Arc::new(Inner {
                 channels: Mutex::new(HashMap::new()),
                 command_tx,
                 command_rx: Mutex::new(Some(command_rx)),
                 broadcaster: Mutex::new(None),
-                session_bridge: Arc::new(Mutex::new(SessionBridge::new())),
+                session_bridge: Arc::new(Mutex::new(SessionBridge::with_connections(
+                    im_connections.clone(),
+                ))),
+                im_connections,
             }),
         }
+    }
+
+    /// The probe the extensions' permission seam asks whether a connection is
+    /// driven by an IM channel session (plan deltas D11): such a session is
+    /// under the channel's own policy (`auto_approve`, `/approve`, `/deny`).
+    /// Synchronous and cheap; answers `false` until `start_background` runs.
+    pub fn explicit_permission_policy(
+        &self,
+    ) -> Arc<dyn crate::acp::ext_bridge::ExplicitPermissionPolicy> {
+        Arc::new(self.inner.im_connections.clone())
     }
 
     /// Shallow clone sharing the same state (like ConnectionManager::clone_ref).

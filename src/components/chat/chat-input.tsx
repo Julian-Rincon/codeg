@@ -8,6 +8,7 @@ import type {
   ConnectionStatus,
   PromptCapabilitiesInfo,
   PromptDraft,
+  PromptHandle,
   PromptInputBlock,
   SessionConfigOptionInfo,
   SessionModeInfo,
@@ -29,6 +30,8 @@ interface ChatInputProps {
   onFocus?: () => void
   onSend: (draft: PromptDraft, modeId?: string | null) => void
   onCancel: () => void
+  /** Pass-through: see `MessageInput.isAdmitting`. */
+  admitting?: boolean
   modes?: SessionModeInfo[]
   configOptions?: SessionConfigOptionInfo[]
   modeLoading?: boolean
@@ -52,7 +55,13 @@ interface ChatInputProps {
    *  tab when tiled across multiple sessions; passed through to MessageInput. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
-  onEnqueue?: (draft: PromptDraft, modeId: string | null) => void
+  /** Pass-through: see `MessageInput.onEnqueue` (the third argument carries
+   *  the handle of a prompt the backend holds). */
+  onEnqueue?: (
+    draft: PromptDraft,
+    modeId: string | null,
+    opts?: { promptHandle?: PromptHandle | null }
+  ) => void
   onQueueReorder?: (items: QueuedMessage[]) => void
   onQueueEdit?: (id: string) => void
   onQueueDelete?: (id: string) => void
@@ -93,6 +102,8 @@ interface ChatInputProps {
   allowOfflineCompose?: boolean
   injectContent?: ComposerInjectContent | null
   onInjectConsumed?: () => void
+  /** Pass-through: see `MessageInput.conversationId`. */
+  conversationId?: number | null
   /** Drop the input's own horizontal padding when an ancestor already supplies
    *  the gutter (the welcome column wraps this in its own `px-4`). */
   flush?: boolean
@@ -100,8 +111,6 @@ interface ChatInputProps {
    *  (new-conversation) composer, which sits in a roomy empty state; active and
    *  historical conversations keep the compact default. */
   tall?: boolean
-  /** Pass-through: see `MessageInput.conversationId`. */
-  conversationId?: number | null
   /** Pass-through: see `MessageInput.awaitingUserAction`. */
   awaitingUserAction?: boolean
 }
@@ -114,6 +123,7 @@ export const ChatInput = memo(function ChatInput({
   onFocus,
   onSend,
   onCancel,
+  admitting = false,
   modes,
   configOptions,
   modeLoading = false,
@@ -150,9 +160,9 @@ export const ChatInput = memo(function ChatInput({
   allowOfflineCompose = false,
   injectContent,
   onInjectConsumed,
+  conversationId,
   flush = false,
   tall = false,
-  conversationId,
   awaitingUserAction,
 }: ChatInputProps) {
   const t = useTranslations("Folder.chat.chatInput")
@@ -220,6 +230,7 @@ export const ChatInput = memo(function ChatInput({
             : (!isConnected && !isPrompting) || selectorsLoading
         }
         isPrompting={isPrompting}
+        isAdmitting={admitting}
         onCancel={onCancel}
         modes={modes}
         configOptions={configOptions}
