@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 use super::agenda_tap;
+use super::bexa_tap;
 use super::command_handlers;
 use super::forge_tap;
 use super::i18n::{self, Lang};
@@ -94,6 +95,21 @@ pub fn spawn_command_dispatcher(
         while let Some(cmd) = command_rx.recv().await {
             while settling.try_join_next().is_some() {}
             let text = cmd.command_text.trim();
+
+            // Bexa tap, off unless PHANTOM_BEXA_TAP=1 (see bexa_tap.rs). It runs before the
+            // inbound log and the tracing of the text so that, when it takes the message, no
+            // Bexa content reaches the database or the logs: only the fixed line NEXUS prints
+            // is recorded outbound, and the failed-send trace gets no command text.
+            if cmd.callback_data.is_none() {
+                if let bexa_tap::Outcome::Reply(reply) = bexa_tap::intercept_text(&cmd).await {
+                    tracing::info!("[ChatChannel] bexa tap channel={}: replied", cmd.channel_id);
+                    let reply = DispatchMessage::Rich(RichMessage::info(reply));
+                    send_dispatch_message(&db_conn, &manager, cmd.channel_id, "", reply, cmd.target)
+                        .await;
+                    continue;
+                }
+            }
+
             tracing::info!(
                 "[ChatChannel] received command from channel={} sender={}: {:?}",
                 cmd.channel_id,
@@ -950,6 +966,21 @@ mod tests {
             .collect()
     }
 
+    /// Every logged line for the channel, `(direction, preview)`, oldest first.
+    async fn message_log(
+        db: &crate::db::AppDatabase,
+        channel_id: i32,
+    ) -> Vec<(String, String)> {
+        let mut logs =
+            chat_channel_message_log_service::list_by_channel(&db.conn, channel_id, 100, 0)
+                .await
+                .expect("logs");
+        logs.sort_by_key(|l| l.id);
+        logs.into_iter()
+            .map(|l| (l.direction, l.content_preview))
+            .collect()
+    }
+
     /// Runs the real dispatch loop, fed through the manager's own queue as in
     /// the app, until `expected` replies are logged (plus a grace period for
     /// strays), and returns their previews. No backend is registered, so the
@@ -1106,6 +1137,32 @@ mod tests {
         assert_eq!(out.len(), 3, "{out:?}");
         assert!(out.iter().any(|m| m.contains(forge_tap::PHOTO_FAILED)), "{out:?}");
         assert!(forge_tap::tests::recorded_args(dir.path()).is_some());
+    }
+
+    /// The tap takes the message before the inbound log and the tracing of the
+    /// text: only the fixed reply NEXUS prints may reach the database.
+    #[tokio::test]
+    async fn bexa_tap_keeps_the_message_out_of_the_database() {
+        let _env = forge_tap::TEST_ENV_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let reply = "Eso lo vemos en el espacio Bexa, en el PC.";
+        let bin = forge_tap::tests::fake_nexus(dir.path(), reply, 0);
+        std::env::set_var("NEXUS_BIN", &bin);
+        std::env::set_var(bexa_tap::FLAG, "1");
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_private_channel(&db).await;
+        let text = "¿qué pasó con el convenio de Bexa?";
+        let out = outbound_after(&db, channel_id, vec![forge_text(channel_id, text)], 1).await;
+        let log = message_log(&db, channel_id).await;
+        std::env::remove_var(bexa_tap::FLAG);
+        std::env::remove_var("NEXUS_BIN");
+        assert_eq!(out, [reply]);
+        assert_eq!(
+            log,
+            [("outbound".to_string(), reply.to_string())],
+            "the tapped message must leave only the fixed reply behind"
+        );
+        assert!(log.iter().all(|(_, preview)| !preview.contains("convenio")));
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 pub mod agenda_tap;
 pub mod backends;
+pub mod bexa_tap;
 pub use codeg_history::chat_preamble;
 pub mod command_dispatcher;
 pub mod command_handlers;
