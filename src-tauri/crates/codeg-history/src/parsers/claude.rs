@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 
 use crate::models::*;
+use crate::parsers::history_exclusion::{excluded_history_dirs, is_excluded_symlink};
 use crate::parsers::{
     add_usage_to_turn_current_at, folder_name_from_path, is_safe_subagent_id,
     subagent_transcript_paths, title_from_user_text, truncate_str, AgentEnv, AgentParser,
@@ -1295,9 +1296,16 @@ pub fn find_session_file_in(base_dir: &Path, session_id: &str) -> Option<PathBuf
     if session_id.is_empty() || !is_safe_subagent_id(session_id) {
         return None;
     }
+    let excluded = excluded_history_dirs();
+    if is_excluded_symlink(base_dir, &excluded) {
+        return None;
+    }
     let entries = fs::read_dir(base_dir).ok()?;
     for entry in entries.flatten() {
         let project_dir = entry.path();
+        if is_excluded_symlink(&project_dir, &excluded) {
+            continue;
+        }
         if !project_dir.is_dir() {
             continue;
         }
@@ -1716,6 +1724,10 @@ impl AgentParser for ClaudeParser {
         if !self.base_dir.exists() {
             return Ok(conversations);
         }
+        let excluded = excluded_history_dirs();
+        if is_excluded_symlink(&self.base_dir, &excluded) {
+            return Ok(conversations);
+        }
 
         let entries = fs::read_dir(&self.base_dir)?;
         for entry in entries {
@@ -1724,6 +1736,9 @@ impl AgentParser for ClaudeParser {
                 Err(_) => continue,
             };
             let project_dir = entry.path();
+            if is_excluded_symlink(&project_dir, &excluded) {
+                continue;
+            }
             if !project_dir.is_dir() {
                 continue;
             }
@@ -1736,6 +1751,9 @@ impl AgentParser for ClaudeParser {
                 };
                 let file_path = file_entry.path();
                 if file_path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                if is_excluded_symlink(&file_path, &excluded) {
                     continue;
                 }
 
@@ -1773,6 +1791,12 @@ impl AgentParser for ClaudeParser {
                 conversation_id.to_string(),
             ));
         }
+        let excluded = excluded_history_dirs();
+        if is_excluded_symlink(&self.base_dir, &excluded) {
+            return Err(ParseError::ConversationNotFound(
+                conversation_id.to_string(),
+            ));
+        }
 
         for entry in fs::read_dir(&self.base_dir)? {
             let entry = match entry {
@@ -1780,11 +1804,17 @@ impl AgentParser for ClaudeParser {
                 Err(_) => continue,
             };
             let project_dir = entry.path();
+            if is_excluded_symlink(&project_dir, &excluded) {
+                continue;
+            }
             if !project_dir.is_dir() {
                 continue;
             }
 
             let file_path = project_dir.join(format!("{}.jsonl", conversation_id));
+            if is_excluded_symlink(&file_path, &excluded) {
+                continue;
+            }
             if file_path.exists() {
                 // `/clear` leaves the old file in place and writes a sibling
                 // uuid. Follow that chain so reopen shows post-clear turns.
@@ -5639,6 +5669,54 @@ mod tests {
         assert_eq!(
             turn_shapes(&detail),
             vec!["User:first questi", "Assistant:answer one"]
+        );
+    }
+
+    /// The personal instance must not list a project directory that is a link
+    /// into the encrypted space: its titles and paths would otherwise be
+    /// imported into `codeg.db`.
+    #[cfg(unix)]
+    #[test]
+    fn list_and_open_skip_project_links_into_an_excluded_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("projects");
+        let bexa = dir.path().join("Bexa");
+        let visible = base.join("-home-test-proj");
+        std::fs::create_dir_all(&visible).unwrap();
+        std::fs::create_dir_all(&bexa).unwrap();
+
+        let transcript = [
+            json!({"type": "user", "uuid": "u1", "parentUuid": null,
+                   "timestamp": "2026-12-12T10:00:00.000Z",
+                   "message": {"role": "user", "content": "convenio confidencial"}})
+            .to_string(),
+            json!({"type": "assistant", "uuid": "a1", "parentUuid": "u1",
+                   "timestamp": "2026-12-12T10:00:01.000Z",
+                   "message": {"id": "m1", "role": "assistant",
+                               "content": [{"type": "text", "text": "respuesta"}]}})
+            .to_string(),
+        ]
+        .join("\n")
+            + "\n";
+        std::fs::write(visible.join("visible.jsonl"), &transcript).unwrap();
+        std::fs::write(bexa.join("secret.jsonl"), &transcript).unwrap();
+        std::os::unix::fs::symlink(&bexa, base.join("-home-test-Bexa")).unwrap();
+
+        let previous = std::env::var_os("PHANTOM_EXCLUDE_HISTORY_DIRS");
+        std::env::set_var("PHANTOM_EXCLUDE_HISTORY_DIRS", &bexa);
+        let parser = ClaudeParser::with_base_dir(base.clone());
+        let listed = parser.list_conversations().unwrap();
+        let opened = parser.get_conversation("secret");
+        match previous {
+            Some(value) => std::env::set_var("PHANTOM_EXCLUDE_HISTORY_DIRS", value),
+            None => std::env::remove_var("PHANTOM_EXCLUDE_HISTORY_DIRS"),
+        }
+
+        let ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["visible"], "the Bexa link was listed: {ids:?}");
+        assert!(
+            opened.is_err(),
+            "a session behind the Bexa link must not open"
         );
     }
 

@@ -15,6 +15,7 @@ pub mod deepseek;
 pub mod gemini;
 pub mod grok;
 pub mod hermes;
+mod history_exclusion;
 pub mod kimi_code;
 pub mod kiro;
 pub mod openclaw;
