@@ -100,7 +100,7 @@ pub fn spawn_command_dispatcher(
             // inbound log and the tracing of the text so that, when it takes the message, no
             // Bexa content reaches the database or the logs: only the fixed line NEXUS prints
             // is recorded outbound, and the failed-send trace gets no command text.
-            if cmd.callback_data.is_none() {
+            if cmd.callback_data.is_none() && !bexa_tap::already_decided(&cmd.metadata) {
                 if let bexa_tap::Outcome::Reply(reply) = bexa_tap::intercept_text(&cmd).await {
                     tracing::info!("[ChatChannel] bexa tap channel={}: replied", cmd.channel_id);
                     let reply = DispatchMessage::Rich(RichMessage::info(reply));
@@ -1163,6 +1163,38 @@ mod tests {
             "the tapped message must leave only the fixed reply behind"
         );
         assert!(log.iter().all(|(_, preview)| !preview.contains("convenio")));
+    }
+
+    /// An attachment already decided by its caption keeps its decision: the
+    /// dispatcher must not tap the generated text again.
+    #[tokio::test]
+    async fn a_pre_decided_message_skips_the_bexa_tap() {
+        let _env = forge_tap::TEST_ENV_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = forge_tap::tests::fake_nexus(dir.path(), "no debería correr", 0);
+        std::env::set_var("NEXUS_BIN", &bin);
+        std::env::set_var(bexa_tap::FLAG, "1");
+        // The developer's own session may export this; the FORGE tap would
+        // run nexus first and confuse the recorded-args assertion.
+        let previous_forge = std::env::var_os(forge_tap::FLAG);
+        std::env::remove_var(forge_tap::FLAG);
+        let db = fresh_in_memory_db().await;
+        let channel_id = seed_private_channel(&db).await;
+        let mut cmd = forge_text(channel_id, "foto ya decidida");
+        bexa_tap::mark_decided(&mut cmd.metadata);
+        let out = outbound_after(&db, channel_id, vec![cmd], 1).await;
+        match previous_forge {
+            Some(value) => std::env::set_var(forge_tap::FLAG, value),
+            None => std::env::remove_var(forge_tap::FLAG),
+        }
+        std::env::remove_var(bexa_tap::FLAG);
+        std::env::remove_var("NEXUS_BIN");
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            forge_tap::tests::recorded_args(dir.path()),
+            None,
+            "the tap ran on a message it had already decided"
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{mpsc, Mutex, OnceCell};
 
+use crate::chat_channel::bexa_tap;
 use crate::chat_channel::error::ChatChannelError;
 use crate::chat_channel::i18n::{self, Lang};
 use crate::chat_channel::traits::ChatChannelBackend;
@@ -433,7 +434,14 @@ impl ChatChannelBackend for TelegramBackend {
                                                 &bot_username,
                                                 topic_mode,
                                             ) {
-                                                tracing::debug!("[Telegram] skipped group msg without @bot: {text}");
+                                                if bexa_tap::enabled() {
+                                                    // El texto no se registra antes del tap de Bexa.
+                                                    tracing::debug!(
+                                                        "[Telegram] skipped group msg without @bot"
+                                                    );
+                                                } else {
+                                                    tracing::debug!("[Telegram] skipped group msg without @bot: {text}");
+                                                }
                                                 continue;
                                             }
 
@@ -450,7 +458,17 @@ impl ChatChannelBackend for TelegramBackend {
                                                 topic_mode,
                                                 message,
                                             );
-                                            tracing::debug!("[Telegram] dispatching: {clean_text}");
+                                            // Con el tap de Bexa activo el texto se registra
+                                            // después de decidirlo, en el despachador; antes no.
+                                            if bexa_tap::enabled() {
+                                                tracing::debug!(
+                                                    "[Telegram] dispatching text message"
+                                                );
+                                            } else {
+                                                tracing::debug!(
+                                                    "[Telegram] dispatching: {clean_text}"
+                                                );
+                                            }
                                             let send_result = command_tx
                                                 .send(IncomingCommand {
                                                     channel_id,
@@ -551,10 +569,18 @@ impl ChatChannelBackend for TelegramBackend {
                                             let reply_lang = crate::chat_channel::speech_service::pick_reply_language(
                                                 stt.language.as_deref(),
                                             );
-                                            tracing::debug!(
-                                                "[Telegram] dispatching voice transcript: {}",
-                                                stt.text
-                                            );
+                                            if bexa_tap::enabled() {
+                                                // La transcripción se registra solo si el tap
+                                                // decide que no es de Bexa (en el despachador).
+                                                tracing::debug!(
+                                                    "[Telegram] dispatching voice transcript"
+                                                );
+                                            } else {
+                                                tracing::debug!(
+                                                    "[Telegram] dispatching voice transcript: {}",
+                                                    stt.text
+                                                );
+                                            }
                                             let send_result = command_tx
                                                 .send(IncomingCommand {
                                                     channel_id,
@@ -600,6 +626,23 @@ impl ChatChannelBackend for TelegramBackend {
                                                 topic_mode,
                                                 message,
                                             );
+                                            // NEXUS: el tap de Bexa decide por el caption ANTES
+                                            // de descargar o guardar la foto; si la toma, no se
+                                            // guarda nada.
+                                            let mut metadata = update.clone();
+                                            if bexa_tap_attachment(
+                                                &client,
+                                                &bot_token,
+                                                &configured_chat_id,
+                                                channel_id,
+                                                &target,
+                                                &caption,
+                                                &mut metadata,
+                                            )
+                                            .await
+                                            {
+                                                continue;
+                                            }
                                             let send_result = command_tx
                                                 .send(IncomingCommand {
                                                     channel_id,
@@ -614,7 +657,7 @@ impl ChatChannelBackend for TelegramBackend {
                                                     },
                                                     callback_data: None,
                                                     target,
-                                                    metadata: update.clone(),
+                                                    metadata,
                                                     voice_reply_lang: None,
                                                 })
                                                 .await;
@@ -642,6 +685,27 @@ impl ChatChannelBackend for TelegramBackend {
                                                 topic_mode,
                                                 message,
                                             );
+                                            // NEXUS: el tap de Bexa decide por el caption antes
+                                            // de bajar/guardar el archivo; si lo toma, no se guarda.
+                                            let caption = adj
+                                                .caption
+                                                .as_deref()
+                                                .map(|c| strip_bot_mention(c, &bot_username))
+                                                .unwrap_or_default();
+                                            let mut metadata = update.clone();
+                                            if bexa_tap_attachment(
+                                                &client,
+                                                &bot_token,
+                                                &configured_chat_id,
+                                                channel_id,
+                                                &target,
+                                                &caption,
+                                                &mut metadata,
+                                            )
+                                            .await
+                                            {
+                                                continue;
+                                            }
                                             let texto = match download_telegram_file(
                                                 &client,
                                                 &bot_token,
@@ -680,7 +744,7 @@ impl ChatChannelBackend for TelegramBackend {
                                                     command_text: texto,
                                                     callback_data: None,
                                                     target,
-                                                    metadata: update.clone(),
+                                                    metadata,
                                                     voice_reply_lang: None,
                                                 })
                                                 .await
@@ -1225,6 +1289,34 @@ async fn send_plain_text_direct(
     if let Err(e) = result {
         let msg = redact_token(e.to_string(), bot_token);
         tracing::warn!("[Telegram] direct sendMessage failed: {msg}");
+    }
+}
+
+/// NEXUS: with the Bexa tap on, decide an attachment by its caption before it
+/// is downloaded or saved. `true` means the message was answered here (taken,
+/// or the tap could not decide while the space is open) and must not move on.
+/// A forwarded attachment is marked so the dispatcher does not tap it again.
+async fn bexa_tap_attachment(
+    client: &reqwest::Client,
+    bot_token: &str,
+    configured_chat_id: &str,
+    channel_id: i32,
+    target: &ChannelMessageTarget,
+    caption: &str,
+    metadata: &mut serde_json::Value,
+) -> bool {
+    if !bexa_tap::enabled() {
+        return false;
+    }
+    match bexa_tap::intercept_attachment(channel_id, caption).await {
+        bexa_tap::Outcome::Reply(reply) => {
+            send_plain_text_direct(client, bot_token, configured_chat_id, target, &reply).await;
+            true
+        }
+        bexa_tap::Outcome::Forward => {
+            bexa_tap::mark_decided(metadata);
+            false
+        }
     }
 }
 
