@@ -15,6 +15,18 @@ vi.mock("@/lib/voice/voice-client", async () => {
     checkVoiceHealth: (...args: unknown[]) => mockCheckVoiceHealth(...args),
     transcribeAudio: (...args: unknown[]) => mockTranscribeAudio(...args),
     synthesizeSpeech: (...args: unknown[]) => mockSynthesizeSpeech(...args),
+    // Eager like the real one: the request starts when the stream is created.
+    streamSpeech: (...args: unknown[]) => {
+      const clip = Promise.resolve(mockSynthesizeSpeech(...args)).catch(
+        () => null
+      )
+      return {
+        async *[Symbol.asyncIterator]() {
+          const blob = await clip
+          if (blob) yield blob
+        },
+      }
+    },
   }
 })
 
@@ -368,5 +380,102 @@ describe("useVoiceLive — voz por agente", () => {
     const request = calls[calls.length - 1][0] as Record<string, unknown>
     expect("persona" in request).toBe(false)
     expect("conversationId" in request).toBe(false)
+  })
+})
+
+describe("useVoiceLive — respuesta hablada corta", () => {
+  const LONG = Array.from(
+    { length: 6 },
+    (_, i) =>
+      `This is sentence number ${i + 1} of a deliberately long reply that keeps going and going.`
+  ).join(" ")
+
+  async function startTurn() {
+    const hook = renderHook(
+      (props: Partial<Parameters<typeof useVoiceLive>[0]>) =>
+        useVoiceLive(baseOptions(props)),
+      { initialProps: {} }
+    )
+    act(() => hook.result.current.open())
+    await waitFor(() => expect(hook.result.current.phase).toBe("listening"))
+    act(() => pumpFrame(0.0005, 50))
+    act(() => pumpFrame(0.5, 50))
+    act(() => pumpFrame(0.5, 400))
+    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 400))
+    await waitFor(() => expect(hook.result.current.phase).toBe("thinking"))
+    // The agent picks the turn up: a real busy edge, like in the app.
+    hook.rerender({ isAgentBusy: true, liveAssistantText: "" })
+    return hook
+  }
+
+  const spokenTexts = () =>
+    mockSynthesizeSpeech.mock.calls.map((c) => (c[0] as { text: string }).text)
+
+  it("speaks the first sentences of a long reply, then points at the screen", async () => {
+    const { rerender, result } = await startTurn()
+    rerender({ isAgentBusy: true, liveAssistantText: LONG })
+    await waitFor(() => expect(result.current.phase).toBe("speaking"))
+    rerender({ isAgentBusy: false, liveAssistantText: LONG })
+    await waitFor(() => expect(result.current.phase).toBe("listening"))
+
+    const spoken = spokenTexts().filter((t) => t.startsWith("This is sentence"))
+    expect(spoken.length).toBeGreaterThanOrEqual(2)
+    expect(spoken.length).toBeLessThan(6)
+    expect(spoken.join(" ").length).toBeLessThanOrEqual(350)
+    expect(spoken[0]).toContain("sentence number 1")
+    expect(spokenTexts()).toContain(
+      "The rest of the answer is written on screen."
+    )
+  })
+
+  it("speaks a short reply whole, without the note", async () => {
+    const { rerender, result } = await startTurn()
+    const short = "First short one. Second short one. Third short one."
+    rerender({ isAgentBusy: true, liveAssistantText: short })
+    await waitFor(() => expect(result.current.phase).toBe("speaking"))
+    rerender({ isAgentBusy: false, liveAssistantText: short })
+    await waitFor(() => expect(result.current.phase).toBe("listening"))
+    const spoken = spokenTexts()
+    expect(spoken).toEqual(
+      expect.arrayContaining([
+        "First short one.",
+        "Second short one.",
+        "Third short one.",
+      ])
+    )
+    expect(spoken).not.toContain("The rest of the answer is written on screen.")
+  })
+
+  it("speaks the whole reply when the summary is turned off", async () => {
+    localStorage.setItem(
+      "phantom.voice.spokenSummary",
+      JSON.stringify({ enabled: false })
+    )
+    try {
+      const { rerender, result } = await startTurn()
+      rerender({ isAgentBusy: true, liveAssistantText: LONG })
+      await waitFor(() => expect(result.current.phase).toBe("speaking"))
+      rerender({ isAgentBusy: false, liveAssistantText: LONG })
+      await waitFor(() => expect(result.current.phase).toBe("listening"))
+      const spoken = spokenTexts().filter((t) =>
+        t.startsWith("This is sentence")
+      )
+      expect(spoken).toHaveLength(6)
+    } finally {
+      localStorage.removeItem("phantom.voice.spokenSummary")
+    }
+  })
+
+  it("aborts the in-flight speech requests when the user stops the voice", async () => {
+    const { rerender, result } = await startTurn()
+    rerender({ isAgentBusy: true, liveAssistantText: "Hello there." })
+    await waitFor(() => expect(result.current.phase).toBe("speaking"))
+    const signals = mockSynthesizeSpeech.mock.calls
+      .map((c) => (c[1] as { signal?: AbortSignal }).signal)
+      .filter((sig): sig is AbortSignal => !!sig)
+    expect(signals.length).toBeGreaterThan(0)
+    act(() => result.current.stopSpeaking())
+    expect(signals.every((sig) => sig.aborted)).toBe(true)
   })
 })

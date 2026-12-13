@@ -167,6 +167,170 @@ export async function synthesizeSpeech(
   return await res.blob()
 }
 
+/** One sentence-sized piece of a streamed synthesis. */
+export interface SpeechPhrase {
+  blob: Blob
+  text: string
+  index: number
+  count: number
+  engine: string
+}
+
+function base64ToBlob(b64: string, type: string): Blob {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type })
+}
+
+/** POST /tts/stream — NDJSON, one `audio` line (base64 WAV) per phrase as the
+ *  server synthesizes it, then a `done` line. Yields each phrase as soon as
+ *  its line is complete so playback can start on the first one. A phrase the
+ *  server could not synthesize (`error` line) is skipped, not thrown. */
+export async function* synthesizeSpeechStream(
+  request: TtsRequest,
+  options: VoiceClientOptions = {}
+): AsyncGenerator<SpeechPhrase> {
+  let res: Response
+  try {
+    res = await fetch(`${resolveBaseUrl(options.baseUrl)}/tts/stream`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(request),
+      signal: options.signal,
+    })
+  } catch (err) {
+    throw new VoiceServiceError("Text-to-speech request failed", {
+      cause: err,
+    })
+  }
+  if (!res.ok || !res.body) {
+    throw new VoiceServiceError("Text-to-speech request failed", {
+      status: res.status,
+    })
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffered = ""
+  const parse = (line: string): SpeechPhrase | null => {
+    if (!line.trim()) return null
+    let msg: {
+      type?: string
+      wav_b64?: string
+      text?: string
+      i?: number
+      n?: number
+      engine?: string
+    }
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      return null
+    }
+    if (msg.type !== "audio" || !msg.wav_b64) return null
+    return {
+      blob: base64ToBlob(msg.wav_b64, "audio/wav"),
+      text: msg.text ?? "",
+      index: msg.i ?? 0,
+      count: msg.n ?? 1,
+      engine: msg.engine ?? "",
+    }
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffered += decoder.decode(value, { stream: true })
+      let nl: number
+      while ((nl = buffered.indexOf("\n")) >= 0) {
+        const phrase = parse(buffered.slice(0, nl))
+        buffered = buffered.slice(nl + 1)
+        if (phrase) yield phrase
+      }
+    }
+    const last = parse(buffered + decoder.decode())
+    if (last) yield last
+  } catch (err) {
+    if (err instanceof VoiceServiceError) throw err
+    throw new VoiceServiceError("Text-to-speech stream interrupted", {
+      cause: err,
+    })
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+}
+
+/** A queue of audio blobs that fills in the background and is read in order. */
+export type SpeechAudioStream = AsyncIterable<Blob>
+
+/** Start synthesizing `request` right away and return its audio as an
+ *  in-order stream of blobs. Prefers /tts/stream (first phrase in a second or
+ *  two); if the server predates it (404/405) the whole text comes back from
+ *  /tts as a single blob. Reading is lazy but fetching is eager, so calling
+ *  this early "prefetches" the next sentence while the current one plays.
+ *  Errors surface when the consumer reaches them. */
+export function streamSpeech(
+  request: TtsRequest,
+  options: VoiceClientOptions = {}
+): SpeechAudioStream {
+  const ready: Blob[] = []
+  let finished = false
+  let failure: unknown = null
+  let wake: (() => void) | null = null
+  const notify = () => {
+    const w = wake
+    wake = null
+    w?.()
+  }
+  void (async () => {
+    let got = 0
+    try {
+      for await (const phrase of synthesizeSpeechStream(request, options)) {
+        got += 1
+        ready.push(phrase.blob)
+        notify()
+      }
+    } catch (err) {
+      const old =
+        err instanceof VoiceServiceError &&
+        (err.status === 404 || err.status === 405)
+      if (old && got === 0) {
+        try {
+          ready.push(await synthesizeSpeech(request, options))
+        } catch (err2) {
+          failure = err2
+        }
+      } else {
+        failure = err
+      }
+    } finally {
+      finished = true
+      notify()
+    }
+  })()
+  return {
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        const next = ready.shift()
+        if (next) {
+          yield next
+          continue
+        }
+        if (finished) {
+          if (failure) throw failure
+          return
+        }
+        await new Promise<void>((resolve) => {
+          wake = resolve
+        })
+      }
+    },
+  }
+}
+
 /** Map the app's next-intl locale to the voice backend's TTS language code.
  *  Only `es`/`en` are supported server-side, so every other UI locale falls
  *  back to English (matches the spec: "es -> es, else en"). STT itself

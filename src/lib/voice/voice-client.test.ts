@@ -4,7 +4,9 @@ import {
   PHANTOM_VOICE_BASE_URL,
   voiceBaseUrlFor,
   resolveTtsLang,
+  streamSpeech,
   synthesizeSpeech,
+  synthesizeSpeechStream,
   transcribeAudio,
   VoiceServiceError,
 } from "./voice-client"
@@ -194,5 +196,190 @@ describe("voiceBaseUrlFor", () => {
         origin: "https://mi-pc.tailnet-ejemplo.ts.net",
       })
     ).toBe("https://mi-pc.tailnet-ejemplo.ts.net/voice")
+  })
+})
+
+// --- /tts/stream ----------------------------------------------------------
+
+const b64 = (text: string) => btoa(text)
+
+function audioLine(i: number, n: number, wav: string, engine = "chatterbox") {
+  return (
+    JSON.stringify({
+      type: "audio",
+      i,
+      n,
+      text: `frase ${i}`,
+      engine,
+      wav_b64: b64(wav),
+    }) + "\n"
+  )
+}
+
+function ndjsonResponse(chunks: string[]) {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(encoder.encode(c))
+      controller.close()
+    },
+  })
+  return { ok: true, status: 200, body } as unknown as Response
+}
+
+// jsdom's Blob has no .text()
+function blobText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+}
+
+async function readBlobs(source: AsyncIterable<Blob>): Promise<string[]> {
+  const out: string[] = []
+  for await (const blob of source) out.push(await blobText(blob))
+  return out
+}
+
+describe("synthesizeSpeechStream", () => {
+  it("yields each phrase as its line completes, even split across network chunks", async () => {
+    const l0 = audioLine(0, 2, "AAA")
+    const l1 = audioLine(1, 2, "BBB")
+    const done = JSON.stringify({ type: "done", phrases: 2 }) + "\n"
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        ndjsonResponse([
+          l0.slice(0, 20),
+          l0.slice(20) + l1.slice(0, 5),
+          l1.slice(5) + done,
+        ])
+      )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const phrases = []
+    for await (const p of synthesizeSpeechStream({ text: "hola", lang: "es" }))
+      phrases.push(p)
+
+    expect(phrases.map((p) => [p.index, p.count, p.text])).toEqual([
+      [0, 2, "frase 0"],
+      [1, 2, "frase 1"],
+    ])
+    expect(await blobText(phrases[0].blob)).toBe("AAA")
+    expect(phrases[0].blob.type).toBe("audio/wav")
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${PHANTOM_VOICE_BASE_URL}/tts/stream`,
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer test-token",
+        }),
+      })
+    )
+  })
+
+  it("skips phrases the server could not synthesize instead of throwing", async () => {
+    const err = JSON.stringify({ type: "error", i: 0, detail: "boom" }) + "\n"
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        ndjsonResponse([err, audioLine(1, 2, "OK")])
+      ) as unknown as typeof fetch
+    const got = []
+    for await (const p of synthesizeSpeechStream({ text: "x", lang: "es" }))
+      got.push(p.index)
+    expect(got).toEqual([1])
+  })
+
+  it("throws a VoiceServiceError with the status on a non-OK response", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      body: null,
+    }) as unknown as typeof fetch
+    await expect(
+      synthesizeSpeechStream({ text: "x", lang: "es" }).next()
+    ).rejects.toMatchObject({ name: "VoiceServiceError", status: 404 })
+  })
+})
+
+describe("streamSpeech", () => {
+  it("returns the phrases in order", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        ndjsonResponse([audioLine(0, 2, "uno"), audioLine(1, 2, "dos")])
+      ) as unknown as typeof fetch
+    expect(await readBlobs(streamSpeech({ text: "x", lang: "es" }))).toEqual([
+      "uno",
+      "dos",
+    ])
+  })
+
+  it("starts fetching as soon as it is created, before anyone reads it", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(ndjsonResponse([audioLine(0, 1, "uno")]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    streamSpeech({ text: "x", lang: "es" })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("falls back to /tts when the server has no /tts/stream (404)", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).endsWith("/tts/stream"))
+        return { ok: false, status: 404, body: null }
+      return {
+        ok: true,
+        status: 200,
+        blob: async () => new Blob(["entero"], { type: "audio/wav" }),
+      }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    expect(await readBlobs(streamSpeech({ text: "x", lang: "es" }))).toEqual([
+      "entero",
+    ])
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      `${PHANTOM_VOICE_BASE_URL}/tts/stream`,
+      `${PHANTOM_VOICE_BASE_URL}/tts`,
+    ])
+  })
+
+  it("surfaces a real failure (not 404) when the consumer reaches it", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      body: null,
+    }) as unknown as typeof fetch
+    await expect(
+      readBlobs(streamSpeech({ text: "x", lang: "es" }))
+    ).rejects.toMatchObject({ status: 500 })
+  })
+
+  it("keeps the phrases already received when the stream breaks later", async () => {
+    const encoder = new TextEncoder()
+    let pulls = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls += 1
+        if (pulls === 1) c.enqueue(encoder.encode(audioLine(0, 2, "uno")))
+        else c.error(new Error("conexión cortada"))
+      },
+    })
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      body,
+    }) as unknown as typeof fetch
+    const seen: string[] = []
+    await expect(
+      (async () => {
+        for await (const blob of streamSpeech({ text: "x", lang: "es" }))
+          seen.push(await blobText(blob))
+      })()
+    ).rejects.toBeInstanceOf(VoiceServiceError)
+    expect(seen).toEqual(["uno"])
   })
 })

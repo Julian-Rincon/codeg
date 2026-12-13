@@ -28,7 +28,9 @@ import {
 import {
   checkVoiceHealth,
   resolveTtsLang,
+  streamSpeech,
   synthesizeSpeech,
+  type SpeechAudioStream,
   transcribeAudio,
   type VoiceClientOptions,
 } from "@/lib/voice/voice-client"
@@ -40,6 +42,11 @@ import {
   type VadState,
 } from "@/lib/voice/vad"
 import { SentenceChunker } from "@/lib/voice/sentence-chunker"
+import {
+  SUMMARY_NOTE,
+  SpokenBudget,
+  loadSpokenSummaryConfig,
+} from "@/lib/voice/spoken-summary"
 import { shouldSendUtterance } from "@/lib/voice/utterance-filter"
 
 /** Spoken the moment an instruction is accepted, so the user knows it landed
@@ -124,7 +131,15 @@ export interface UseVoiceLiveResult {
 interface TtsQueueItem {
   id: string
   text: string
+  /** Pre-synthesized single clip (the acknowledgement). */
   blobPromise?: Promise<Blob | null>
+  /** Phrases of this sentence, already being fetched from /tts/stream. */
+  audio?: SpeechAudioStream
+}
+
+async function* singleClip(clip: Promise<Blob | null>): AsyncGenerator<Blob> {
+  const blob = await clip
+  if (blob) yield blob
 }
 
 let ttsIdCounter = 0
@@ -292,6 +307,10 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
 
   // Sentence chunking + TTS playback
   const chunkerRef = useRef<SentenceChunker | null>(null)
+  const spokenBudgetRef = useRef<SpokenBudget | null>(null)
+  // Aborts every in-flight /tts/stream request: a stale prefetch must not keep
+  // the speech server busy once the user barges in or closes voice mode.
+  const ttsFetchAbortRef = useRef<AbortController | null>(null)
   const ttsQueueRef = useRef<TtsQueueItem[]>([])
   const ttsRunningRef = useRef(false)
   const ttsAbortRef = useRef<AbortController | null>(null)
@@ -390,6 +409,8 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
 
   const stopSpeakingInternal = useCallback(() => {
     ttsAbortRef.current?.abort()
+    ttsFetchAbortRef.current?.abort()
+    ttsFetchAbortRef.current = null
     ttsQueueRef.current = []
     const audioEl = ttsAudioElRef.current
     if (audioEl) {
@@ -400,25 +421,32 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     setSpokenCaption("")
   }, [stopTtsLevelLoop])
 
-  const fetchSentenceAudio = useCallback(
-    (text: string): Promise<Blob | null> =>
-      synthesizeSpeech(
+  const startSentenceAudio = useCallback(
+    (text: string): SpeechAudioStream => {
+      if (!ttsFetchAbortRef.current) {
+        ttsFetchAbortRef.current = new AbortController()
+      }
+      return streamSpeech(
         {
           text,
           lang: resolveTtsLang(localeRef.current),
           ...voiceIdentityRef.current,
         },
-        clientOpts()
-      ).catch(() => null),
+        clientOpts(ttsFetchAbortRef.current.signal)
+      )
+    },
     [clientOpts]
   )
 
-  const prefetchNext = useCallback(() => {
-    const next = ttsQueueRef.current[1]
-    if (next && !next.blobPromise) {
-      next.blobPromise = fetchSentenceAudio(next.text)
+  /** Start fetching the next two queued sentences while the current one plays
+   *  (the server synthesizes streams one at a time, in arrival order). */
+  const prefetchUpcoming = useCallback(() => {
+    for (const next of ttsQueueRef.current.slice(0, 2)) {
+      if (!next.audio && !next.blobPromise) {
+        next.audio = startSentenceAudio(next.text)
+      }
     }
-  }, [fetchSentenceAudio])
+  }, [startSentenceAudio])
 
   const runTtsQueue = useCallback(async () => {
     if (ttsRunningRef.current) return
@@ -434,14 +462,26 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
         setPhaseState("speaking")
         const controller = new AbortController()
         ttsAbortRef.current = controller
-        const blob = await (item.blobPromise ?? fetchSentenceAudio(item.text))
-        if (controller.signal.aborted) break
-        // Drop the item we just handled, then kick off the next prefetch
-        // immediately so it's ready by the time THIS sentence finishes.
+        const source: SpeechAudioStream =
+          item.audio ??
+          (item.blobPromise
+            ? singleClip(item.blobPromise)
+            : startSentenceAudio(item.text))
+        // Drop the item we are about to speak, then kick off the next
+        // prefetches so they are ready by the time THIS sentence finishes.
         ttsQueueRef.current = ttsQueueRef.current.slice(1)
-        prefetchNext()
-        if (!blob) continue // synth failed for this sentence: skip, try next
-        await playBlob(blob, controller.signal)
+        prefetchUpcoming()
+        try {
+          // Each phrase plays as soon as it arrives; the rest keep coming.
+          for await (const blob of source) {
+            if (controller.signal.aborted) break
+            await playBlob(blob, controller.signal)
+            if (controller.signal.aborted) break
+          }
+        } catch {
+          // synth failed for this sentence: skip, try the next
+        }
+        if (controller.signal.aborted) break
       }
     } finally {
       ttsRunningRef.current = false
@@ -456,7 +496,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
         }
       }
     }
-  }, [fetchSentenceAudio, playBlob, prefetchNext, setPhaseState])
+  }, [playBlob, prefetchUpcoming, setPhaseState, startSentenceAudio])
 
   const enqueueSentence = useCallback(
     (text: string, blobPromise?: Promise<Blob | null>) => {
@@ -466,10 +506,10 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
         ...ttsQueueRef.current,
         { id: nextTtsId(), text: trimmed, blobPromise },
       ]
-      if (ttsQueueRef.current.length === 2) prefetchNext()
+      prefetchUpcoming()
       void runTtsQueue()
     },
-    [prefetchNext, runTtsQueue]
+    [prefetchUpcoming, runTtsQueue]
   )
 
   const clearTurnPending = useCallback(() => {
@@ -557,6 +597,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
         chunkerRef.current = new SentenceChunker({
           codeBlockNote: codeBlockNoteRef.current,
         })
+        spokenBudgetRef.current = new SpokenBudget(loadSpokenSummaryConfig())
         suppressSpeechForTurnRef.current = false
         setSpokenCaption("")
         setPhaseState("thinking")
@@ -667,6 +708,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     chunkerRef.current = new SentenceChunker({
       codeBlockNote: codeBlockNoteRef.current,
     })
+    spokenBudgetRef.current = new SpokenBudget(loadSpokenSummaryConfig())
     suppressSpeechForTurnRef.current = false
     micRafRef.current = requestAnimationFrame(runMicLoop)
   }, [runMicLoop])
@@ -694,6 +736,8 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     micDataRef.current = null
     sttAbortRef.current?.abort()
     ttsAbortRef.current?.abort()
+    ttsFetchAbortRef.current?.abort()
+    ttsFetchAbortRef.current = null
     ttsQueueRef.current = []
     const audioEl = ttsAudioElRef.current
     if (audioEl) {
@@ -704,6 +748,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     ttsLevelRef.current = 0
     suppressSpeechForTurnRef.current = false
     chunkerRef.current = null
+    spokenBudgetRef.current = null
     clearTurnPending()
   }, [clearTurnPending, stopTtsLevelLoop])
 
@@ -789,8 +834,12 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     }
     const chunker = chunkerRef.current
     if (!chunker) return
+    const budget = spokenBudgetRef.current
     for (const sentence of chunker.push(liveAssistantText)) {
-      enqueueSentence(sentence)
+      // A long reply is spoken as a short summary (its first sentences); the
+      // detail stays written. `take` also drops markup that sounds bad aloud.
+      const spoken = budget ? budget.take(sentence) : sentence
+      if (spoken) enqueueSentence(spoken)
     }
   }, [isOpen, liveAssistantText, enqueueSentence])
 
@@ -799,9 +848,18 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     if (!prevBusyRef.current && isAgentBusy) clearTurnPending()
     if (prevBusyRef.current && !isAgentBusy && isOpenRef.current) {
       if (!suppressSpeechForTurnRef.current) {
+        const budget = spokenBudgetRef.current
         const tail = chunkerRef.current?.flush() ?? null
-        if (tail) enqueueSentence(tail)
-        else if (ttsQueueRef.current.length === 0 && !ttsRunningRef.current) {
+        const spokenTail = tail ? (budget ? budget.take(tail) : tail) : null
+        if (spokenTail) enqueueSentence(spokenTail)
+        if (budget?.truncated) {
+          enqueueSentence(SUMMARY_NOTE[resolveTtsLang(localeRef.current)])
+          budget.reset()
+        } else if (
+          !spokenTail &&
+          ttsQueueRef.current.length === 0 &&
+          !ttsRunningRef.current
+        ) {
           setPhaseState("listening")
         }
       }
