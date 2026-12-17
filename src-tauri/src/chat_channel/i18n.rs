@@ -1540,6 +1540,21 @@ pub fn voice_service_unavailable(lang: Lang) -> &'static str {
 
 /// Shown when a voice/audio file fails to download from Telegram (distinct
 /// from the STT service being down).
+pub fn voice_not_understood(lang: Lang) -> &'static str {
+    match lang {
+        Lang::ZhCn => "没有听清这条语音，请再说一次。",
+        Lang::ZhTw => "沒有聽清這則語音，請再說一次。",
+        Lang::Ja => "音声を聞き取れませんでした。もう一度お願いします。",
+        Lang::Ko => "음성을 알아듣지 못했습니다. 다시 말씀해 주세요.",
+        Lang::Es => "No alcancé a entender la nota de voz; ¿la repite?",
+        Lang::De => "Ich habe die Sprachnachricht nicht verstanden; bitte wiederholen.",
+        Lang::Fr => "Je n'ai pas compris le message vocal ; peux-tu le répéter ?",
+        Lang::Pt => "Não entendi a mensagem de voz; pode repetir?",
+        Lang::Ar => "لم أفهم الرسالة الصوتية؛ هل يمكنك إعادتها؟",
+        Lang::En => "I couldn't make out the voice note; could you say it again?",
+    }
+}
+
 pub fn voice_download_failed(lang: Lang) -> &'static str {
     match lang {
         Lang::ZhCn => "无法下载语音文件。",

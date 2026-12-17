@@ -563,6 +563,14 @@ impl ChatChannelBackend for TelegramBackend {
                                                 tracing::debug!(
                                                     "[Telegram] voice transcription was empty"
                                                 );
+                                                send_plain_text_direct(
+                                                    &client,
+                                                    &bot_token,
+                                                    &configured_chat_id,
+                                                    &target,
+                                                    i18n::voice_not_understood(Lang::Es),
+                                                )
+                                                .await;
                                                 continue;
                                             }
 
