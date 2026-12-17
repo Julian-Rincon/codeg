@@ -90,8 +90,10 @@ class MockMediaRecorder {
   mimeType = "audio/webm;codecs=opus"
   ondataavailable: ((e: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
+  static instances: MockMediaRecorder[] = []
   start() {
     this.state = "recording"
+    MockMediaRecorder.instances.push(this)
   }
   stop() {
     this.state = "inactive"
@@ -133,6 +135,7 @@ function baseOptions(
 
 beforeEach(() => {
   mockAnalyserAmplitude = 0
+  MockMediaRecorder.instances = []
   rafCallbacks = new Map()
   rafId = 0
   clockMs = 0
@@ -257,8 +260,8 @@ describe("useVoiceLive — full utterance -> send -> speak cycle", () => {
     act(() => pumpFrame(0.5, 50)) // speech-start
     act(() => pumpFrame(0.5, 400)) // still speaking (400ms utterance)
     // Trailing silence past the 700ms hangover ends the utterance.
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
 
     await waitFor(() => expect(mockTranscribeAudio).toHaveBeenCalled())
     await waitFor(() =>
@@ -288,8 +291,8 @@ describe("useVoiceLive — full utterance -> send -> speak cycle", () => {
     act(() => pumpFrame(0.0005, 50))
     act(() => pumpFrame(0.5, 50))
     act(() => pumpFrame(0.5, 400))
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
     await waitFor(() => expect(sendText).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(result.current.phase).toBe("thinking"))
 
@@ -300,12 +303,12 @@ describe("useVoiceLive — full utterance -> send -> speak cycle", () => {
       duration_ms: 900,
       elapsed_ms: 50,
     })
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
     act(() => pumpFrame(0.5, 50))
     act(() => pumpFrame(0.5, 400))
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
     await waitFor(() => expect(mockTranscribeAudio).toHaveBeenCalledTimes(2))
     expect(sendText).toHaveBeenCalledTimes(1)
     expect(result.current.phase).toBe("thinking")
@@ -326,8 +329,8 @@ describe("useVoiceLive — full utterance -> send -> speak cycle", () => {
     act(() => pumpFrame(0.0005, 50))
     act(() => pumpFrame(0.5, 50))
     act(() => pumpFrame(0.5, 400))
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
     await waitFor(() => expect(result.current.phase).toBe("thinking"))
 
     // Assistant streams a first complete sentence.
@@ -401,8 +404,8 @@ describe("useVoiceLive — respuesta hablada corta", () => {
     act(() => pumpFrame(0.0005, 50))
     act(() => pumpFrame(0.5, 50))
     act(() => pumpFrame(0.5, 400))
-    act(() => pumpFrame(0.0005, 400))
-    act(() => pumpFrame(0.0005, 400))
+    act(() => pumpFrame(0.0005, 700))
+    act(() => pumpFrame(0.0005, 700))
     await waitFor(() => expect(hook.result.current.phase).toBe("thinking"))
     // The agent picks the turn up: a real busy edge, like in the app.
     hook.rerender({ isAgentBusy: true, liveAssistantText: "" })
@@ -477,5 +480,48 @@ describe("useVoiceLive — respuesta hablada corta", () => {
     expect(signals.length).toBeGreaterThan(0)
     act(() => result.current.stopSpeaking())
     expect(signals.every((sig) => sig.aborted)).toBe(true)
+  })
+})
+
+describe("useVoiceLive — captura del micrófono", () => {
+  async function listening() {
+    const hook = renderHook(() => useVoiceLive(baseOptions()))
+    act(() => hook.result.current.open())
+    await waitFor(() => expect(hook.result.current.phase).toBe("listening"))
+    return hook
+  }
+  const recording = () =>
+    MockMediaRecorder.instances.filter((r) => r.state === "recording")
+
+  it("is already recording when speech starts, so the first syllable is kept", async () => {
+    await listening()
+    act(() => pumpFrame(0.0005, 50))
+    const [armed] = recording()
+    expect(armed).toBeDefined()
+    act(() => pumpFrame(0.5, 50))
+    expect(recording()).toEqual([armed])
+  })
+
+  it("discards old silence instead of growing the clip forever", async () => {
+    await listening()
+    act(() => pumpFrame(0.0005, 50))
+    const [first] = recording()
+    act(() => pumpFrame(0.0005, 600))
+    act(() => pumpFrame(0.0005, 600))
+    expect(first.state).toBe("inactive")
+    expect(recording()).toHaveLength(1)
+    expect(mockTranscribeAudio).not.toHaveBeenCalled()
+  })
+
+  it("records and sends nothing while muted", async () => {
+    const { result } = await listening()
+    act(() => pumpFrame(0.0005, 50))
+    act(() => pumpFrame(0.5, 50))
+    act(() => result.current.toggleMute())
+    act(() => pumpFrame(0.5, 400))
+    expect(recording()).toHaveLength(0)
+    act(() => result.current.toggleMute())
+    act(() => pumpFrame(0.0005, 1300))
+    expect(mockTranscribeAudio).not.toHaveBeenCalled()
   })
 })

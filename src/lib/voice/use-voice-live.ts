@@ -60,6 +60,13 @@ const ACK_TEXT: Record<"es" | "en", string> = {
  *  not leave the overlay "thinking" forever. */
 const TURN_START_TIMEOUT_MS = 15_000
 
+/** The recorder runs before speech is detected, so the first syllable is not
+ *  lost; while nobody talks it restarts this often to drop the old silence. */
+const PREROLL_MAX_MS = 1_000
+
+/** `shouldSendUtterance` measures the clip including its closing silence. */
+const UTTERANCE_TAIL_MS = 700
+
 export type VoicePhase =
   | "checking-health"
   | "unavailable"
@@ -303,6 +310,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
   // Utterance recording
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const recordedChunksRef = useRef<Blob[]>([])
+  const recorderStartedAtRef = useRef(0)
   const sttAbortRef = useRef<AbortController | null>(null)
 
   // Sentence chunking + TTS playback
@@ -537,7 +545,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     }, TURN_START_TIMEOUT_MS)
   }, [clearTurnPending, setPhaseState])
 
-  // --- Utterance recording (one MediaRecorder per detected utterance) ---
+  // --- Utterance recording (one MediaRecorder per utterance, started early) ---
   const startRecordingUtterance = useCallback(() => {
     const stream = micStreamRef.current
     if (!stream || typeof MediaRecorder === "undefined") return
@@ -546,11 +554,14 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream)
-      recordedChunksRef.current = []
+      // Per recorder: a stopped one delivers its data after the next started.
+      const chunks: Blob[] = []
+      recordedChunksRef.current = chunks
       recorder.ondataavailable = (e: BlobEvent) => {
-        if (e.data.size > 0) recordedChunksRef.current.push(e.data)
+        if (e.data.size > 0) chunks.push(e.data)
       }
       mediaRecorderRef.current = recorder
+      recorderStartedAtRef.current = performance.now()
       recorder.start()
     } catch {
       // Recorder failed to start (unsupported format, device gone mid-call
@@ -560,7 +571,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
   }, [])
 
   const transcribeUtterance = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, speechMs: number) => {
       // While Phantom is thinking or speaking the overlay keeps showing that;
       // only an utterance that turns out to be real speech interrupts it.
       const prevPhase = phaseRef.current
@@ -581,7 +592,7 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
         const real = shouldSendUtterance({
           text,
           language: result.language ?? "",
-          durationMs: result.duration_ms ?? 0,
+          durationMs: speechMs + UTTERANCE_TAIL_MS,
           agentBusy,
           expectedLang: resolveTtsLang(localeRef.current),
         })
@@ -621,16 +632,20 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     ]
   )
 
+  /** Stop the current recorder; transcribe its clip when `speechMs` is given,
+   *  drop it otherwise. */
   const stopRecordingUtterance = useCallback(
-    (shouldTranscribe: boolean) => {
+    (speechMs?: number) => {
       const recorder = mediaRecorderRef.current
+      mediaRecorderRef.current = null
       if (!recorder || recorder.state === "inactive") return
+      const chunks = recordedChunksRef.current
       recorder.onstop = () => {
-        const blob = new Blob(recordedChunksRef.current, {
+        if (speechMs == null) return
+        const blob = new Blob(chunks, {
           type: recorder.mimeType || "audio/webm;codecs=opus",
         })
-        recordedChunksRef.current = []
-        if (shouldTranscribe && blob.size > 0) void transcribeUtterance(blob)
+        if (blob.size > 0) void transcribeUtterance(blob, speechMs)
       }
       try {
         recorder.stop()
@@ -644,18 +659,17 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
   const handleVadEvent = useCallback(
     (event: VadEvent) => {
       if (!event) return
-      if (event.type === "speech-start") {
-        // Just record. Barge-in waits for the transcript (transcribeUtterance):
-        // stopping on raw energy let a cough, the keyboard or our own voice
-        // from the speakers silence a reply before it was heard.
-        startRecordingUtterance()
-      } else if (event.type === "speech-end") {
-        stopRecordingUtterance(true)
+      // Nothing to do on speech-start: the recorder is already running.
+      // Barge-in waits for the transcript (transcribeUtterance): stopping on
+      // raw energy let a cough, the keyboard or our own voice from the
+      // speakers silence a reply before it was heard.
+      if (event.type === "speech-end") {
+        stopRecordingUtterance(event.durationMs)
       } else if (event.type === "speech-rejected") {
-        stopRecordingUtterance(false)
+        stopRecordingUtterance()
       }
     },
-    [startRecordingUtterance, stopRecordingUtterance]
+    [stopRecordingUtterance]
   )
 
   // --- Mic level + VAD poll loop ---
@@ -667,19 +681,25 @@ export function useVoiceLive(options: UseVoiceLiveOptions): UseVoiceLiveResult {
     const rms = computeRms(data)
     if (mutedRef.current) {
       micLevelRef.current = 0
+      // Nothing said while muted may be kept or sent.
+      stopRecordingUtterance()
+      vadStateRef.current = {
+        ...createInitialVadState(),
+        noiseFloor: vadStateRef.current.noiseFloor,
+      }
     } else {
       micLevelRef.current = Math.min(1, rms * MIC_LEVEL_GAIN)
-      const { state, event } = stepVad(
-        vadStateRef.current,
-        rms,
-        typeof performance !== "undefined" ? performance.now() : Date.now()
-      )
+      const now = performance.now()
+      const { state, event } = stepVad(vadStateRef.current, rms, now)
       vadStateRef.current = state
       handleVadEvent(event)
+      const stale = now - recorderStartedAtRef.current >= PREROLL_MAX_MS
+      if (state.phase === "idle" && stale) stopRecordingUtterance()
+      if (!mediaRecorderRef.current) startRecordingUtterance()
     }
     // eslint-disable-next-line react-hooks/immutability -- self-scheduling rAF loop
     micRafRef.current = requestAnimationFrame(runMicLoop)
-  }, [handleVadEvent])
+  }, [handleVadEvent, startRecordingUtterance, stopRecordingUtterance])
 
   const startMic = useCallback(async () => {
     // Echo cancellation keeps Phantom's own voice out of the VAD; noise

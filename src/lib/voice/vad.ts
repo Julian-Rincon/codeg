@@ -8,6 +8,9 @@ export interface VadConfig {
   /** Multiplier applied to the adaptive noise floor to get the "speech
    *  started" threshold. */
   startThresholdMultiplier: number
+  /** While speaking, the level must fall below `start threshold * this` to
+   *  count as silence, so soft syllables don't cut the phrase. */
+  endThresholdRatio: number
   /** Absolute floor for the start threshold, so a near-silent room (noise
    *  floor ~0) doesn't trigger on a whisper of digital noise. */
   minStartThreshold: number
@@ -18,21 +21,22 @@ export interface VadConfig {
    *  STT (ms). */
   minUtteranceMs: number
   /** EMA coefficient adapting the noise floor UP toward a louder ambient
-   *  level while idle. */
+   *  level while idle. Slow on purpose: a fast rise rides up on the first
+   *  soft syllables and the threshold stays above the user's own voice. */
   noiseFloorRelease: number
   /** EMA coefficient adapting the noise floor DOWN toward a quieter ambient
-   *  level while idle (slower, so a brief loud sound doesn't need to "cool
-   *  down" the floor as fast as it raised it). */
+   *  level while idle. */
   noiseFloorAttack: number
 }
 
 export const DEFAULT_VAD_CONFIG: VadConfig = {
   startThresholdMultiplier: 2.5,
+  endThresholdRatio: 0.5,
   minStartThreshold: 0.01,
-  silenceHangoverMs: 700,
+  silenceHangoverMs: 1200,
   minUtteranceMs: 300,
-  noiseFloorRelease: 0.2,
-  noiseFloorAttack: 0.05,
+  noiseFloorRelease: 0.02,
+  noiseFloorAttack: 0.2,
 }
 
 export type VadPhase = "idle" | "speaking"
@@ -97,7 +101,11 @@ export function stepVad(
     config.minStartThreshold,
     state.noiseFloor * config.startThresholdMultiplier
   )
-  const above = rms > threshold
+  const above =
+    rms >
+    (state.phase === "speaking"
+      ? threshold * config.endThresholdRatio
+      : threshold)
 
   if (state.phase === "idle") {
     const alpha =

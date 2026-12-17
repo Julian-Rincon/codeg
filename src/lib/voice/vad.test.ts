@@ -75,11 +75,11 @@ describe("stepVad", () => {
       { rms: SILENT, dt: 50 },
       { rms: LOUD, dt: 50 }, // speech-start, t=150
       { rms: LOUD, dt: 400 }, // still speaking, t=550 (400ms utterance so far)
-      // Silence begins at t=550. Hangover is 700ms, so speech-end should not
-      // fire until t >= 1250.
-      { rms: SILENT, dt: 300 }, // t=850, 300ms silence — still within hangover
-      { rms: SILENT, dt: 300 }, // t=1150, 600ms silence — still within hangover
-      { rms: SILENT, dt: 200 }, // t=1350, 800ms silence — hangover elapsed
+      // Silence begins at t=550. Hangover is 1200ms, so speech-end should not
+      // fire until t >= 1750.
+      { rms: SILENT, dt: 500 }, // t=1050, 500ms silence — still within hangover
+      { rms: SILENT, dt: 500 }, // t=1550, 1000ms silence — still within hangover
+      { rms: SILENT, dt: 300 }, // t=1850, 1300ms silence — hangover elapsed
     ]
     const { events } = runFrames(frames)
     const endIdx = events.findIndex((e) => e?.type === "speech-end")
@@ -99,7 +99,7 @@ describe("stepVad", () => {
       { rms: SILENT, dt: 50 },
       { rms: LOUD, dt: 50 }, // speech-start, t=150
       { rms: LOUD, dt: 100 }, // t=250, 100ms utterance — below minUtteranceMs (300)
-      { rms: SILENT, dt: 700 }, // t=950, 700ms silence — hangover elapsed
+      { rms: SILENT, dt: 1200 }, // t=1450, 1200ms silence — hangover elapsed
       { rms: SILENT, dt: 50 },
     ]
     const { events } = runFrames(frames)
@@ -125,17 +125,11 @@ describe("stepVad", () => {
   })
 
   it("adapts the noise floor upward in a louder room, raising the effective threshold", () => {
-    const quietFrames = Array.from({ length: 30 }, () => ({
-      rms: 0.01,
-      dt: 50,
-    }))
-    const { finalState: quietState } = runFrames(quietFrames)
-
-    const loudRoomFrames = Array.from({ length: 30 }, () => ({
-      rms: 0.05,
-      dt: 50,
-    }))
-    const { finalState: loudRoomState } = runFrames(loudRoomFrames)
+    // Both below the start level: ambient noise, not speech.
+    const room = (rms: number) =>
+      runFrames(Array.from({ length: 100 }, () => ({ rms, dt: 16 }))).finalState
+    const quietState = room(0.002)
+    const loudRoomState = room(0.008)
 
     expect(loudRoomState.noiseFloor).toBeGreaterThan(quietState.noiseFloor)
   })
@@ -154,11 +148,43 @@ describe("stepVad", () => {
       { rms: SILENT, dt: 50 },
       { rms: LOUD, dt: 50 },
       { rms: LOUD, dt: 400 },
-      { rms: SILENT, dt: 800 },
+      { rms: SILENT, dt: 1300 },
     ]
     const { finalState } = runFrames(frames)
     expect(finalState.phase).toBe("idle")
     expect(finalState.speechStartAt).toBeNull()
     expect(finalState.lastAboveThresholdAt).toBeNull()
+  })
+
+  it("still hears speech that follows a quiet murmur (the floor must not ride up on the voice)", () => {
+    const frames = [
+      ...Array.from({ length: 20 }, () => ({ rms: 0.008, dt: 16 })),
+      { rms: 0.018, dt: 16 },
+    ]
+    const { events } = runFrames(frames)
+    expect(events[events.length - 1]).toEqual({ type: "speech-start" })
+  })
+
+  it("keeps the utterance open through soft syllables just under the start level", () => {
+    const frames = [
+      { rms: SILENT, dt: 50 },
+      { rms: 0.02, dt: 50 }, // speech-start
+      ...Array.from({ length: 40 }, () => ({ rms: 0.007, dt: 50 })),
+    ]
+    const { events, finalState } = runFrames(frames)
+    expect(events.some((e) => e?.type === "speech-end")).toBe(false)
+    expect(finalState.phase).toBe("speaking")
+  })
+
+  it("does not cut a phrase at a one-second thinking pause", () => {
+    const frames = [
+      { rms: SILENT, dt: 50 },
+      { rms: LOUD, dt: 50 },
+      { rms: LOUD, dt: 600 },
+      { rms: SILENT, dt: 1000 },
+      { rms: LOUD, dt: 50 },
+    ]
+    const { events } = runFrames(frames)
+    expect(events.some((e) => e?.type === "speech-end")).toBe(false)
   })
 })
