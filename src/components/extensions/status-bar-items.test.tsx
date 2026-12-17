@@ -32,6 +32,11 @@ vi.mock("@/components/layout/status-bar-update", () => ({
 vi.mock("@/components/layout/command-dropdown", () => ({
   CommandDropdown: () => null,
 }))
+// Phantom's quota meter subscribes to ACP events, which needs the connections
+// provider this test does not mount.
+vi.mock("@/components/layout/status-bar-usage", () => ({
+  StatusBarUsage: () => null,
+}))
 vi.mock("@/components/layout/status-bar-srn", () => ({
   StatusBarSrn: () => <span data-testid="srn" />,
 }))

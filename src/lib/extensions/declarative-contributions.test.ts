@@ -196,7 +196,8 @@ describe("declarative contributions", () => {
       },
     ])
     // A group of its own: the built-in presets stay the closed set.
-    expect(THEME_COLORS).toHaveLength(12)
+    // 12 upstream presets plus Phantom's own `nexus` and `phantom`.
+    expect(THEME_COLORS).toHaveLength(14)
     expect(THEME_COLORS as readonly string[]).not.toContain(THEME_KEY)
     // The theme's title follows the language, `en` when it has no other.
     expect(offeredThemes(useExtensionsStore.getState(), "ja")[0].title).toBe(
