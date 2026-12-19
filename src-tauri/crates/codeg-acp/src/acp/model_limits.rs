@@ -438,6 +438,38 @@ pub fn record_hit(agent_type: AgentType, hit: LimitHit, model: Option<String>) {
     });
 }
 
+/// Like [`record_hit`], but never shortens a limit already in force: a breaker
+/// that opens for a few minutes must not replace a quota limit that lasts hours.
+pub fn record_hit_unless_longer(agent_type: AgentType, hit: LimitHit) {
+    let Some(conn) = DB_CONN.get().cloned() else {
+        return;
+    };
+    let agent_wire = agent_type.as_wire().into_owned();
+    let stored = StoredLimit {
+        model: None,
+        scope: hit.scope,
+        message: hit.message,
+        hit_at: Utc::now(),
+        resets_hint: hit.resets_hint,
+        resets_at: hit.resets_at,
+    };
+    tokio::spawn(async move {
+        if let Some(live) = account_limit(&load_all(&conn).await, &agent_wire) {
+            if live.expires_at() >= stored.expires_at() {
+                return;
+            }
+        }
+        if let Err(e) = persist_hit(&conn, &agent_wire, stored).await {
+            tracing::warn!(
+                target: "codeg_lib::acp::model_limits",
+                agent_type = %agent_wire,
+                error = %e,
+                "model_limits: failed to persist a breaker"
+            );
+        }
+    });
+}
+
 async fn read_map(conn: &DatabaseConnection) -> LimitsMap {
     match app_metadata_service::get_value(conn, KEY).await {
         Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_default(),

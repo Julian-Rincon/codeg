@@ -61,6 +61,10 @@ pub struct PhantomSuccessorResponse {
     pub limited: Option<PhantomLimitedInfo>,
     pub successor: Option<PhantomSuccessorCandidate>,
     pub runner_up: Option<PhantomSuccessorCandidate>,
+    /// The rest of the fallback chain (one candidate per further agent, ranked):
+    /// what a relay tries when the successor and the runner-up cannot start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<PhantomSuccessorCandidate>,
     /// When the soonest recorded limit (any agent, Claude's meter included)
     /// lifts. What a caller with no `successor` schedules its resume for.
     #[serde(skip_serializing_if = "Option::is_none")]

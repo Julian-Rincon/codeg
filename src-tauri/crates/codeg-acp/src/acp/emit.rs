@@ -110,6 +110,9 @@ where
             };
             crate::acp::model_limits::record_hit(s.agent_type, hit, model);
         }
+        // Circuit breaker: a failing (not out-of-quota) agent leaves the fallback
+        // chain for a while; a good turn clears its streak (`acp::agent_breaker`).
+        crate::acp::agent_breaker::observe_event(s.agent_type, &payload);
         s.event_seq += 1;
         let envelope = Arc::new(EventEnvelope {
             seq: s.event_seq,

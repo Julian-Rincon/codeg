@@ -1790,6 +1790,9 @@ pub(crate) struct FailoverOffer {
     source_conversation_id: i32,
     primary: (AgentType, String),
     alternative: Option<(AgentType, String)>,
+    /// The rest of the fallback chain (Hermes and the others), tried when the two
+    /// on offer cannot start.
+    rest: Vec<(AgentType, String)>,
     created_at: Instant,
 }
 
@@ -1876,6 +1879,7 @@ pub async fn failover_offer_message(
         lang,
         successor,
         response.runner_up,
+        response.fallbacks,
     ) else {
         return FailoverProposal::Skip;
     };
@@ -1895,6 +1899,7 @@ fn build_failover_offer(
     lang: Lang,
     successor: crate::models::phantom::PhantomSuccessorCandidate,
     runner_up: Option<crate::models::phantom::PhantomSuccessorCandidate>,
+    fallbacks: Vec<crate::models::phantom::PhantomSuccessorCandidate>,
 ) -> Option<InteractiveMessage> {
     let primary_agent = parse_agent_type(&successor.agent_type)?;
     let alternative = runner_up.as_ref().and_then(|r| {
@@ -1914,6 +1919,10 @@ fn build_failover_offer(
                 source_conversation_id,
                 primary: (primary_agent, successor.model.clone()),
                 alternative: alternative.as_ref().map(|(a, m, _)| (*a, m.clone())),
+                rest: fallbacks
+                    .iter()
+                    .filter_map(|c| Some((parse_agent_type(&c.agent_type)?, c.model.clone())))
+                    .collect(),
                 created_at: Instant::now(),
             },
         );
@@ -1986,8 +1995,10 @@ fn build_failover_offer(
     })
 }
 
-/// Who to try, in order: the pressed choice, then the other one on offer unless
-/// it is the agent that just failed. A spent Claude is not worth starting.
+/// Who to try, in order: the pressed choice, then the other one on offer, then the
+/// rest of the chain (Hermes and the others, one per agent) — never the agent that
+/// just failed, and never a spent Claude. The chain is what keeps a relay from
+/// giving up after Antigravity and Gemini (15 dic).
 fn successor_candidates(
     offer: &FailoverOffer,
     chosen: (AgentType, String),
@@ -1997,10 +2008,20 @@ fn successor_candidates(
     let other = std::iter::once(offer.primary.clone())
         .chain(offer.alternative.clone())
         .filter(|c| *c != chosen && Some(c.0) != failed_agent);
-    std::iter::once(chosen.clone())
+    let mut out: Vec<(AgentType, String)> = std::iter::once(chosen.clone())
         .chain(other)
         .filter(|c| !(claude_spent && c.0 == AgentType::ClaudeCode))
-        .collect()
+        .collect();
+    for c in &offer.rest {
+        if Some(c.0) == failed_agent
+            || (claude_spent && c.0 == AgentType::ClaudeCode)
+            || out.iter().any(|o| o.0 == c.0)
+        {
+            continue;
+        }
+        out.push(c.clone());
+    }
+    out
 }
 
 /// Start the successor of `offer` and give it the context. When the chosen
@@ -2049,6 +2070,7 @@ pub(crate) async fn start_successor(
         .map(|c| c.agent_type);
     let candidates = successor_candidates(&offer, chosen, failed_agent, meter.exhausted);
     let mut tried = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     let failure = match crate::commands::phantom_handoff::prepare_handoff(db, handoff_from).await {
         Ok(context) => {
             let title = format!(
@@ -2058,6 +2080,25 @@ pub(crate) async fn start_successor(
             );
             let mut failure = String::new();
             for (agent_type, model) in candidates {
+                // An agent whose breaker opened (or whose quota ran out) while this
+                // very chain was being tried is skipped, not retried.
+                let live = crate::acp::model_limits::load_all(db).await;
+                if let Some(limit) =
+                    crate::acp::model_limits::account_limit(&live, &agent_type.as_wire())
+                {
+                    tracing::warn!(
+                        target: "codeg_lib::chat_channel",
+                        "[respaldo] se salta {}: {}",
+                        agent_type.as_wire(),
+                        limit.message
+                    );
+                    skipped.push(format!(
+                        "{} ({})",
+                        super::relay_return::agent_name(agent_type),
+                        limit.message
+                    ));
+                    continue;
+                }
                 tried.push(super::relay_return::agent_name(agent_type));
                 let result = handle_task_with(
                     db,
@@ -2082,9 +2123,33 @@ pub(crate) async fn start_successor(
                     },
                 )
                 .await;
+                if let Some(CommandPostAction::SendLinkedPrompt {
+                    connection_id,
+                    conversation_id,
+                    ..
+                }) =
+                    result.post_action.as_ref()
+                {
+                    watch_for_stall(
+                        db,
+                        conn_mgr,
+                        bridge,
+                        connection_id.clone(),
+                        *conversation_id,
+                        agent_type,
+                        channel_id,
+                        sender_id.to_string(),
+                        origin,
+                    )
+                    .await;
+                }
                 if result.post_action.is_some() {
                     return result;
                 }
+                crate::acp::agent_breaker::note_failure(
+                    agent_type,
+                    crate::acp::agent_breaker::FailureKind::SpawnFailed,
+                );
                 failure = result.message.body;
             }
             failure
@@ -2112,10 +2177,80 @@ pub(crate) async fn start_successor(
             tried.join(", ")
         ));
     }
+    if !skipped.is_empty() {
+        body.push_str(&format!(
+            "\n{} {}.",
+            if es { "Fuera de la cadena:" } else { "Out of the chain:" },
+            skipped.join("; ")
+        ));
+    }
     if !failure.is_empty() {
         body.push_str(&format!("\n{failure}"));
     }
     CommandMessageResult::current_target(RichMessage::error(body), target)
+}
+
+/// A relay whose connection never gets past `Connecting` is a hang, not work in
+/// progress (15 dic: Antigravity #491 stayed `in_progress` for good). After
+/// [`STALL_SECS`](crate::acp::agent_breaker::STALL_SECS) it opens the agent's
+/// breaker, cancels the dead conversation and hands the chat back to the original
+/// one, so nothing keeps spinning and the next relay skips that agent.
+#[allow(clippy::too_many_arguments)]
+async fn watch_for_stall(
+    db: &DatabaseConnection,
+    conn_mgr: &ConnectionManager,
+    bridge: &Arc<Mutex<SessionBridge>>,
+    connection_id: String,
+    conversation_id: i32,
+    agent_type: AgentType,
+    channel_id: i32,
+    sender_id: String,
+    origin: i32,
+) {
+    let Some(state) = conn_mgr.get_state(&connection_id).await else {
+        return;
+    };
+    let (db, bridge) = (db.clone(), bridge.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(
+            crate::acp::agent_breaker::STALL_SECS,
+        ))
+        .await;
+        let status = state.read().await.status.clone();
+        if !stalled_status(&status) {
+            return;
+        }
+        tracing::warn!(
+            target: "codeg_lib::chat_channel",
+            "[respaldo] {} no pasó de {status:?} en {}s: se marca caído y el chat vuelve a #{origin}",
+            agent_type.as_wire(),
+            crate::acp::agent_breaker::STALL_SECS
+        );
+        crate::acp::agent_breaker::note_failure(
+            agent_type,
+            crate::acp::agent_breaker::FailureKind::Stalled,
+        );
+        let _ = conversation_service::update_status(
+            &db,
+            conversation_id,
+            conversation::ConversationStatus::Cancelled,
+        )
+        .await;
+        bridge.lock().await.remove(&connection_id);
+        let _ = sender_context_service::update_session(
+            &db,
+            channel_id,
+            &sender_id,
+            Some(origin),
+            None,
+        )
+        .await;
+    });
+}
+
+/// Whether a connection that is still here after the grace period never started.
+fn stalled_status(status: &crate::acp::types::ConnectionStatus) -> bool {
+    matches!(status, crate::acp::types::ConnectionStatus::Connecting)
 }
 
 /// Handle a `fo:<id>:go|alt|wait` button: on go/alt, close the exhausted
@@ -3620,6 +3755,7 @@ mod tests {
                     source_conversation_id: 1,
                     primary: (AgentType::OpenCode, "opencode/big-pickle".into()),
                     alternative: None,
+                    rest: Vec::new(),
                     created_at: Instant::now(),
                 },
             );
@@ -4173,6 +4309,7 @@ mod tests {
             source_conversation_id: 1,
             primary: a.clone(),
             alternative: Some(b.clone()),
+            rest: Vec::new(),
             created_at: Instant::now(),
         };
         let pick = |chosen: &(AgentType, String), offer, spent| {
@@ -4193,6 +4330,35 @@ mod tests {
         );
         // The button the user pressed is honoured, whatever the agent.
         assert_eq!(pick(&open, offered(&codex, &open), false)[0], open);
+    }
+
+    #[test]
+    fn the_chain_continues_with_hermes_after_the_two_on_offer() {
+        let gemini = (AgentType::Gemini, "gemini-3.5-flash-lite".to_string());
+        let anti = (AgentType::Antigravity, "gemini-3.8-flash-high".to_string());
+        let hermes = (AgentType::Hermes, "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free".to_string());
+        let open = (AgentType::OpenCode, "free".to_string());
+        let offer = FailoverOffer {
+            channel_id: 1,
+            sender_id: "s".to_string(),
+            source_conversation_id: 1,
+            primary: gemini.clone(),
+            alternative: Some(anti.clone()),
+            rest: vec![hermes.clone(), open.clone(), gemini.clone()],
+            created_at: Instant::now(),
+        };
+        // OpenCode just ran out: it is skipped; Hermes follows the two on offer.
+        let chain = successor_candidates(&offer, gemini.clone(), Some(AgentType::OpenCode), false);
+        assert_eq!(chain, vec![gemini, anti, hermes]);
+    }
+
+    #[test]
+    fn only_a_connection_stuck_connecting_counts_as_stalled() {
+        use crate::acp::types::ConnectionStatus as C;
+        assert!(stalled_status(&C::Connecting));
+        for ok in [C::Connected, C::Prompting, C::Disconnected, C::Error] {
+            assert!(!stalled_status(&ok), "{ok:?}");
+        }
     }
 
     #[tokio::test]
@@ -4219,6 +4385,7 @@ mod tests {
             source_conversation_id: origin,
             primary: (broken, "some-model".to_string()),
             alternative: None,
+            rest: Vec::new(),
             created_at: Instant::now(),
         };
 

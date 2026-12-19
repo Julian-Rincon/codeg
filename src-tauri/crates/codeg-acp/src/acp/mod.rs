@@ -50,6 +50,7 @@ pub mod lifecycle;
 pub mod manager;
 pub mod minimax_code;
 pub mod model_catalog;
+pub mod agent_breaker;
 pub mod model_limits;
 pub mod npm_package;
 pub mod one_shot;

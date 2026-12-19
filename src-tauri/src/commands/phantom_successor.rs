@@ -156,6 +156,10 @@ pub async fn phantom_successor_with(
     let runner_up = ranked
         .get(1)
         .map(|e| to_candidate(e, dominant_category.as_deref()));
+    let fallbacks = fallback_chain(&ranked)
+        .into_iter()
+        .map(|e| to_candidate(e, dominant_category.as_deref()))
+        .collect();
     let claude_reset = claude.exhausted.then_some(claude.resets_at).flatten();
     let earliest_reset = [crate::acp::model_limits::earliest_reset(&limits), claude_reset]
         .into_iter()
@@ -166,6 +170,7 @@ pub async fn phantom_successor_with(
         limited,
         successor,
         runner_up,
+        fallbacks,
         earliest_reset,
     })
 }
@@ -292,12 +297,60 @@ fn rank_successors<'a>(
                     .partial_cmp(&a.output_tokens_per_s.unwrap_or(0.0))
                     .unwrap_or(Ordering::Equal)
             })
+            // Sin mediciones todo empata: Hermes y los gratuitos van antes que
+            // Antigravity/Gemini (que fallaron el 15 dic) en vez del orden alfabético.
+            .then_with(|| fallback_priority(&a.agent_type).cmp(&fallback_priority(&b.agent_type)))
+            .then_with(|| is_free(&b.model).cmp(&is_free(&a.model)))
             .then_with(|| a.agent_type.cmp(&b.agent_type))
             .then_with(|| a.model.cmp(&b.model))
     };
     measured.sort_by(cmp);
     low_sample.sort_by(cmp);
     measured.into_iter().chain(low_sample).collect()
+}
+
+/// Orden de preferencia entre agentes de respaldo cuando nada los distingue:
+/// Hermes (gateway con los modelos gratuitos ya configurados), luego OpenCode, y
+/// al final los dos de Google, que son los que fallaron al relevar.
+fn fallback_priority(agent_wire: &str) -> u8 {
+    match agent_wire {
+        "hermes" => 0,
+        "open_code" => 1,
+        "gemini" => 2,
+        "antigravity" => 3,
+        _ => 4,
+    }
+}
+
+fn is_free(model: &str) -> bool {
+    crate::acp::delegation::router::is_free(model)
+}
+
+/// Cuántos agentes más (además del sucesor y el suplente) se guardan para seguir
+/// la cadena cuando los dos primeros no arrancan.
+const MAX_FALLBACKS: usize = 4;
+
+/// El resto de la cadena: un candidato por agente que no sea ya el sucesor o el
+/// suplente, en el orden del ranking. Así, si fallan los dos primeros, el
+/// relevo sigue por Hermes y los demás en vez de rendirse.
+fn fallback_chain<'a>(ranked: &[&'a ModelScorecardEntry]) -> Vec<&'a ModelScorecardEntry> {
+    let mut used: Vec<&str> = ranked
+        .iter()
+        .take(2)
+        .map(|e| e.agent_type.as_str())
+        .collect();
+    let mut out = Vec::new();
+    for e in ranked.iter().skip(2) {
+        if used.contains(&e.agent_type.as_str()) {
+            continue;
+        }
+        used.push(e.agent_type.as_str());
+        out.push(*e);
+        if out.len() == MAX_FALLBACKS {
+            break;
+        }
+    }
+    out
 }
 
 /// Format a percentage the way a Spanish sentence expects it: one decimal,
@@ -514,6 +567,58 @@ mod tests {
             limited,
             limit_resets_at: None,
         }
+    }
+
+    // ─── cadena de respaldo: Hermes y gratuitos no se quedan fuera ──────
+
+    /// 15 dic: sin mediciones todos empatan y el desempate alfabético ponía a
+    /// Antigravity y Gemini de sucesor y suplente; Hermes nunca llegaba a la oferta.
+    #[test]
+    fn unmeasured_hermes_and_free_models_rank_ahead_of_antigravity_and_gemini() {
+        let models = vec![
+            entry("antigravity", "gemini-3.8-flash-high", Some(true), false),
+            entry("gemini", "gemini-3.5-flash-lite", Some(true), false),
+            entry("hermes", "anthropic:claude-opus-5.5", Some(true), false),
+            entry("hermes", "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free", Some(true), false),
+            entry("open_code", "mi-groq/openai/gpt-oss-120b", Some(true), false),
+        ];
+        let refs: Vec<&ModelScorecardEntry> = models.iter().collect();
+        let ranked = rank_successors(&refs, None);
+        assert_eq!(ranked[0].agent_type, "hermes");
+        assert_eq!(ranked[0].model, "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free");
+        assert_eq!(ranked[1].agent_type, "hermes");
+        assert_eq!(ranked[2].agent_type, "open_code");
+    }
+
+    #[test]
+    fn fallbacks_add_one_candidate_per_further_agent() {
+        let models = vec![
+            entry("hermes", "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free", Some(true), false),
+            entry("hermes", "anthropic:claude-opus-5.5", Some(true), false),
+            entry("open_code", "mi-groq/openai/gpt-oss-120b", Some(true), false),
+            entry("open_code", "mi-mistral/mistral-large-latest", Some(true), false),
+            entry("gemini", "gemini-3.5-flash-lite", Some(true), false),
+            entry("antigravity", "gemini-3.8-flash-high", Some(true), false),
+        ];
+        let refs: Vec<&ModelScorecardEntry> = models.iter().collect();
+        let ranked = rank_successors(&refs, None);
+        let chain = fallback_chain(&ranked);
+        let agents: Vec<&str> = chain.iter().map(|e| e.agent_type.as_str()).collect();
+        // successor = hermes, runner-up = hermes (2nd model): the rest, one per agent.
+        assert_eq!(agents, ["open_code", "gemini", "antigravity"]);
+    }
+
+    /// Un breaker abierto (límite de cuenta guardado) saca al agente de la cadena.
+    #[test]
+    fn an_agent_with_an_open_breaker_is_not_a_candidate() {
+        let models = vec![
+            entry("antigravity", "gemini-3.8-flash-high", Some(true), false),
+            entry("hermes", "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free", Some(true), false),
+        ];
+        let blocked = vec!["antigravity".to_string()];
+        let c = select_candidates(&models, "open_code", None, false, &blocked);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].agent_type, "hermes");
     }
 
     #[test]
