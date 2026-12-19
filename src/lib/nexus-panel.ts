@@ -36,13 +36,24 @@ export interface NexusPanel {
   aprendido: { id: number; texto: string }[]
   total_recuerdos: number
   estado: { nombre: string; ok: boolean }[]
+  /** Optional: whether the Bexa workspace is open. `null` when NEXUS does not say. */
+  bexa: { abierto: boolean } | null
 }
+
+/** Where NEXUS's own command center listens (loopback, behind its token). */
+export const NEXUS_CENTER_URL = "http://127.0.0.1:3096"
 
 /** A panel older than this is not shown: stale "today" is worse than none. */
 export const PANEL_MAX_AGE_MS = 3 * 60 * 60 * 1000
 
 function list<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
+}
+
+function parseBexa(value: unknown): NexusPanel["bexa"] {
+  if (!value || typeof value !== "object") return null
+  const abierto = (value as Record<string, unknown>).abierto
+  return typeof abierto === "boolean" ? { abierto } : null
 }
 
 /** Normalise whatever the file held into a panel, or `null` if it is unusable. */
@@ -65,6 +76,7 @@ export function parseNexusPanel(raw: unknown, now: number): NexusPanel | null {
     total_recuerdos:
       typeof r.total_recuerdos === "number" ? r.total_recuerdos : 0,
     estado: list<{ nombre: string; ok: boolean }>(r.estado),
+    bexa: parseBexa(r.bexa),
   }
 }
 

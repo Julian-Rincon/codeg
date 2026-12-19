@@ -14,7 +14,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { fetchNexusPanel, railMarks, type NexusPanel } from "@/lib/nexus-panel"
+import {
+  fetchNexusPanel,
+  NEXUS_CENTER_URL,
+  railMarks,
+  type NexusPanel,
+} from "@/lib/nexus-panel"
+import { openUrl } from "@/lib/platform"
 import { useNexusTema } from "@/lib/nexus-tema"
 
 const REFRESH_MS = 60_000
@@ -309,6 +315,36 @@ export function NexusCommandCenter({
           ))}
         </ul>
       ) : null}
+
+      <div className="flex items-center justify-center gap-4 text-[0.6875rem] text-muted-foreground">
+        <button
+          type="button"
+          data-nexus-center-link
+          title={`Abrir el centro de mando (${NEXUS_CENTER_URL}, pide su token)`}
+          onClick={() => void openUrl(NEXUS_CENTER_URL).catch(() => {})}
+          className="rounded-md px-2 py-1 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          Centro de mando
+        </button>
+        {panel.bexa ? (
+          <span
+            data-nexus-bexa={panel.bexa.abierto ? "abierto" : "cerrado"}
+            className="flex items-center gap-1.5"
+          >
+            <span
+              aria-hidden
+              className={
+                panel.bexa.abierto
+                  ? "size-1.5 rounded-full bg-foreground/70"
+                  : "size-1.5 rounded-full border border-muted-foreground"
+              }
+            />
+            {panel.bexa.abierto
+              ? "Espacio Bexa abierto"
+              : "Espacio Bexa cerrado"}
+          </span>
+        ) : null}
+      </div>
 
       <button
         type="button"
