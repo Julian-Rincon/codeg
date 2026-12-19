@@ -29,7 +29,7 @@ pub const TRIP_AFTER: u32 = 2;
 /// Dos fallos separados por más que esto no cuentan como seguidos.
 const STREAK_WINDOW_MINUTES: i64 = 30;
 /// Cuánto espera una conexión nueva a llegar a `Connected` antes de darla por colgada.
-pub const STALL_SECS: u64 = 90;
+pub const STALL_SECS: u64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
@@ -37,8 +37,6 @@ pub enum FailureKind {
     Auth,
     /// Turno terminado sin una sola respuesta.
     NoOutput,
-    /// El agente rechazó el prompt sin ser cuota.
-    Rejected,
     /// La conexión nunca llegó a `Connected` (se queda girando).
     Stalled,
     /// El proceso del agente no arrancó.
@@ -50,7 +48,7 @@ impl FailureKind {
         match self {
             FailureKind::Auth => Duration::hours(6),
             FailureKind::Stalled => Duration::minutes(30),
-            FailureKind::NoOutput | FailureKind::Rejected | FailureKind::SpawnFailed => {
+            FailureKind::NoOutput | FailureKind::SpawnFailed => {
                 Duration::minutes(20)
             }
         }
@@ -69,7 +67,6 @@ impl FailureKind {
         match self {
             FailureKind::Auth => "necesita iniciar sesión de nuevo",
             FailureKind::NoOutput => "terminó turnos sin responder",
-            FailureKind::Rejected => "rechazó el prompt",
             FailureKind::Stalled => "no arrancó la sesión (se quedó girando)",
             FailureKind::SpawnFailed => "no pudo iniciar el proceso",
         }
@@ -84,19 +81,15 @@ pub fn classify_error_code(code: Option<&str>) -> Option<FailureKind> {
         "turn_failed_empty" | "turn_failed_empty_metadata" | "turn_failed_empty_protocol" => {
             Some(FailureKind::NoOutput)
         }
-        "turn_failed_rejected" => Some(FailureKind::Rejected),
         _ => None,
     }
 }
 
-/// Claude Code es el agente principal: un turno vacío (hooks, cancelaciones) no
-/// debe sacarlo de la cadena; sí una sesión caducada o colgada.
-fn is_exempt(agent: AgentType, kind: FailureKind) -> bool {
+/// Claude Code es el agente principal: nunca sale de la cadena por este breaker
+/// (su cuota la lleva `model_limits`, su sesión el usuario; un límite de 6 h que
+/// nada borra tras `claude login` sería peor que el fallo).
+fn is_exempt(agent: AgentType, _kind: FailureKind) -> bool {
     agent == AgentType::ClaudeCode
-        && matches!(
-            kind,
-            FailureKind::NoOutput | FailureKind::Rejected | FailureKind::SpawnFailed
-        )
 }
 
 /// Un breaker que se acaba de abrir.
@@ -290,12 +283,13 @@ mod tests {
     }
 
     #[test]
-    fn claude_is_not_pulled_out_for_empty_turns_but_is_for_auth() {
+    fn claude_is_never_pulled_out_by_the_breaker() {
         let mut b = Breaker::default();
-        for i in 0..5 {
-            assert!(b.failure(AgentType::ClaudeCode, FailureKind::NoOutput, t(i)).is_none());
+        for k in [FailureKind::NoOutput, FailureKind::Auth, FailureKind::Stalled] {
+            for i in 0..3 {
+                assert!(b.failure(AgentType::ClaudeCode, k, t(i)).is_none());
+            }
         }
-        assert!(b.failure(AgentType::ClaudeCode, FailureKind::Auth, t(6)).is_some());
     }
 
     #[test]

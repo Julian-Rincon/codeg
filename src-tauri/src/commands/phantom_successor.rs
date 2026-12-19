@@ -299,8 +299,11 @@ fn rank_successors<'a>(
             })
             // Sin mediciones todo empata: Hermes y los gratuitos van antes que
             // Antigravity/Gemini (que fallaron el 15 dic) en vez del orden alfabético.
-            .then_with(|| fallback_priority(&a.agent_type).cmp(&fallback_priority(&b.agent_type)))
             .then_with(|| is_free(&b.model).cmp(&is_free(&a.model)))
+            .then_with(|| {
+                fallback_priority(&a.agent_type, &a.model)
+                    .cmp(&fallback_priority(&b.agent_type, &b.model))
+            })
             .then_with(|| a.agent_type.cmp(&b.agent_type))
             .then_with(|| a.model.cmp(&b.model))
     };
@@ -312,8 +315,10 @@ fn rank_successors<'a>(
 /// Orden de preferencia entre agentes de respaldo cuando nada los distingue:
 /// Hermes (gateway con los modelos gratuitos ya configurados), luego OpenCode, y
 /// al final los dos de Google, que son los que fallaron al relevar.
-fn fallback_priority(agent_wire: &str) -> u8 {
+/// Free models always go first; a paid Hermes model (API billed) goes last.
+fn fallback_priority(agent_wire: &str, model: &str) -> u8 {
     match agent_wire {
+        "hermes" if !is_free(model) => 4,
         "hermes" => 0,
         "open_code" => 1,
         "gemini" => 2,
@@ -586,8 +591,8 @@ mod tests {
         let ranked = rank_successors(&refs, None);
         assert_eq!(ranked[0].agent_type, "hermes");
         assert_eq!(ranked[0].model, "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free");
-        assert_eq!(ranked[1].agent_type, "hermes");
-        assert_eq!(ranked[2].agent_type, "open_code");
+        assert_eq!(ranked[1].agent_type, "open_code");
+        assert_eq!(ranked.last().unwrap().model, "anthropic:claude-opus-5.5", "paid Hermes last");
     }
 
     #[test]
@@ -604,8 +609,8 @@ mod tests {
         let ranked = rank_successors(&refs, None);
         let chain = fallback_chain(&ranked);
         let agents: Vec<&str> = chain.iter().map(|e| e.agent_type.as_str()).collect();
-        // successor = hermes, runner-up = hermes (2nd model): the rest, one per agent.
-        assert_eq!(agents, ["open_code", "gemini", "antigravity"]);
+        // successor = hermes (free), runner-up = open_code: the rest, one per agent.
+        assert_eq!(agents, ["gemini", "antigravity"]);
     }
 
     /// Un breaker abierto (límite de cuenta guardado) saca al agente de la cadena.

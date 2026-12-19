@@ -2146,10 +2146,18 @@ pub(crate) async fn start_successor(
                 if result.post_action.is_some() {
                     return result;
                 }
-                crate::acp::agent_breaker::note_failure(
-                    agent_type,
-                    crate::acp::agent_breaker::FailureKind::SpawnFailed,
-                );
+                // Only the agent failing to start counts against it, not a DB error
+                // or a missing folder.
+                if result
+                    .message
+                    .body
+                    .starts_with(i18n::failed_to_start_agent_label(lang))
+                {
+                    crate::acp::agent_breaker::note_failure(
+                        agent_type,
+                        crate::acp::agent_breaker::FailureKind::SpawnFailed,
+                    );
+                }
                 failure = result.message.body;
             }
             failure
@@ -2237,14 +2245,21 @@ async fn watch_for_stall(
         )
         .await;
         bridge.lock().await.remove(&connection_id);
-        let _ = sender_context_service::update_session(
-            &db,
-            channel_id,
-            &sender_id,
-            Some(origin),
-            None,
-        )
-        .await;
+        // Only if the chat is still on this relay: the user may have moved on.
+        let still_here = sender_context_service::get_or_create(&db, channel_id, &sender_id)
+            .await
+            .map(|ctx| ctx.current_conversation_id == Some(conversation_id))
+            .unwrap_or(false);
+        if still_here {
+            let _ = sender_context_service::update_session(
+                &db,
+                channel_id,
+                &sender_id,
+                Some(origin),
+                None,
+            )
+            .await;
+        }
     });
 }
 
