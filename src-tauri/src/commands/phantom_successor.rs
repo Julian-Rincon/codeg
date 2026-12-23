@@ -580,7 +580,7 @@ mod tests {
     /// Antigravity y Gemini de sucesor y suplente; Hermes nunca llegaba a la oferta.
     #[test]
     fn unmeasured_hermes_and_free_models_rank_ahead_of_antigravity_and_gemini() {
-        let models = vec![
+        let models = [
             entry("antigravity", "gemini-3.8-flash-high", Some(true), false),
             entry("gemini", "gemini-3.5-flash-lite", Some(true), false),
             entry("hermes", "anthropic:claude-opus-5.5", Some(true), false),
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn fallbacks_add_one_candidate_per_further_agent() {
-        let models = vec![
+        let models = [
             entry("hermes", "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free", Some(true), false),
             entry("hermes", "anthropic:claude-opus-5.5", Some(true), false),
             entry("open_code", "mi-groq/openai/gpt-oss-120b", Some(true), false),
