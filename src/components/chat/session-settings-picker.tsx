@@ -337,9 +337,7 @@ export function SessionSettingsPicker({
       loadingLabel={loadingLabel}
       agentPicker={agentPicker}
       parts={parts}
-      label={
-        currentLimited ? `${label} (${t("modelLimitedGeneric")})` : label
-      }
+      label={currentLimited ? `${label} (${t("modelLimitedGeneric")})` : label}
       open={open}
       setOpen={setOpen}
       onChange={onChange}

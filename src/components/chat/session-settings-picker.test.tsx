@@ -1108,7 +1108,6 @@ describe("SessionSettingsPicker — the agents", () => {
   })
 })
 
-
 describe("SessionSettingsPicker — Phantom labels", () => {
   it("speaks the UI locale instead of the agent's English", async () => {
     const user = userEvent.setup()

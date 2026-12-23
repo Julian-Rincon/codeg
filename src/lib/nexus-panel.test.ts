@@ -33,9 +33,15 @@ describe("parseNexusPanel bexa", () => {
     expect(parseNexusPanel(base, NOW)?.bexa).toBeNull()
   })
   it("reads open and closed, and ignores malformed values", () => {
-    expect(parseNexusPanel({ ...base, bexa: { abierto: true } }, NOW)?.bexa).toEqual({ abierto: true })
-    expect(parseNexusPanel({ ...base, bexa: { abierto: false } }, NOW)?.bexa).toEqual({ abierto: false })
-    expect(parseNexusPanel({ ...base, bexa: { abierto: "si" } }, NOW)?.bexa).toBeNull()
+    expect(
+      parseNexusPanel({ ...base, bexa: { abierto: true } }, NOW)?.bexa
+    ).toEqual({ abierto: true })
+    expect(
+      parseNexusPanel({ ...base, bexa: { abierto: false } }, NOW)?.bexa
+    ).toEqual({ abierto: false })
+    expect(
+      parseNexusPanel({ ...base, bexa: { abierto: "si" } }, NOW)?.bexa
+    ).toBeNull()
     expect(parseNexusPanel({ ...base, bexa: "abierto" }, NOW)?.bexa).toBeNull()
   })
 })
