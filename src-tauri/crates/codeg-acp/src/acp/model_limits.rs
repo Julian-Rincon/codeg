@@ -642,6 +642,7 @@ mod tests {
                 actions: vec![],
                 resolved: false,
                 echoed_in_reply: false,
+                echoed_text: None,
             },
         }
     }
@@ -825,6 +826,7 @@ mod tests {
             max_retries: Some(3),
             retry_delay_ms: Some(1000),
             echoed_in_reply: false,
+            echoed_text: None,
         };
         assert!(detect_limit(AgentType::Codex, &ev).is_none());
     }
