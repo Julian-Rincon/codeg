@@ -47,7 +47,7 @@ export function StatusBar() {
           {/* Extensions' items lead the right cluster, so the built-in ones
               keep the edge. Nothing while extensions are off. */}
           <StatusBarExtensions compact />
-          <StatusBarUpdate autoOpen />
+          <StatusBarUpdate />
           <StatusBarUsage />
           <CommandDropdown />
           {/* Narrow is a viewport width, not a browser: a desktop window
@@ -110,7 +110,7 @@ export function StatusBar() {
         {/* Extensions' items (plan deltas D53): left of the built-in right
             items, which keep the edge. Nothing while extensions are off. */}
         <StatusBarExtensions />
-        <StatusBarUpdate autoOpen />
+        <StatusBarUpdate />
         <StatusBarUsage />
         <StatusBarTasks />
         {/* Command launcher (moved from the aux "session details" tab), taking

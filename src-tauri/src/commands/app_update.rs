@@ -41,6 +41,14 @@ pub async fn perform_app_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppUpdateStateHandle>,
 ) -> Result<AppUpdateState, AppCommandError> {
+    // Phantom is a fork built from source: the upstream release would replace
+    // it with stock Codeg (same refusal as the server handler).
+    if !cfg!(test) {
+        return Err(AppCommandError::invalid_input(
+            "Phantom se actualiza fusionando la nueva versión de Codeg en el fork, no desde la app",
+        ));
+    }
+
     let handle = state.inner().clone();
     let emitter = EventEmitter::from_app(&app);
 
