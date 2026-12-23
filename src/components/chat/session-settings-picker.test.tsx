@@ -1118,9 +1118,13 @@ describe("SessionSettingsPicker — Phantom labels", () => {
     )
     const popover = await openPopover(user, ES.agentSettings)
     expect(within(popover).getByRole("group", { name: "Modelo" })).toBeVisible()
+    // Effort and mode are rows now; their options open beside the panel.
+    expect(row(popover, "Esfuerzo")).toBeVisible()
+    await expand(user, popover, "Esfuerzo")
     expect(
       within(popover).getByRole("group", { name: "Esfuerzo" })
     ).toBeVisible()
+    await expand(user, popover, "Modo")
     const mode = within(popover).getByRole("group", { name: "Modo" })
     expect(
       within(mode).getByRole("button", { name: "Aceptar ediciones" })
@@ -1146,6 +1150,7 @@ describe("SessionSettingsPicker — Phantom labels", () => {
       ],
     })
     const popover = await openPopover(user)
+    await expand(user, popover, "Agent")
     const list = within(popover).getByRole("group", { name: "Agent" })
     expect(list).toHaveTextContent("Plugins")
 
@@ -1191,6 +1196,7 @@ describe("SessionSettingsPicker — bypass permissions", () => {
     const user = userEvent.setup()
     const { onChange } = renderPicker({ configOptions: BYPASS, locale: "es" })
     const popover = await openPopover(user, ES.agentSettings)
+    await expand(user, popover, "Modo")
     const option = within(popover).getByRole("button", {
       name: "Omitir permisos",
     })
@@ -1229,6 +1235,7 @@ describe("SessionSettingsPicker — bypass permissions", () => {
     })) as SessionConfigOptionInfo[]
     const { onChange } = renderPicker({ configOptions: bypassCurrent })
     const popover = await openPopover(user)
+    await expand(user, popover, "Mode")
     await user.click(within(popover).getByRole("button", { name: "Plan" }))
     expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(onChange).toHaveBeenCalledWith(
@@ -1241,6 +1248,7 @@ describe("SessionSettingsPicker — bypass permissions", () => {
     const user = userEvent.setup()
     const { onChange } = renderPicker({ configOptions: BYPASS })
     const popover = await openPopover(user)
+    await expand(user, popover, "Mode")
     const mode = within(popover).getByRole("group", { name: "Mode" })
     within(mode).getByRole("button", { name: "Plan" }).focus()
     await user.keyboard("{ArrowRight}")
