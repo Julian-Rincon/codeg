@@ -1,6 +1,7 @@
 "use client"
 
 import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
 
 interface DropdownRadioItemContentProps {
   label: string
@@ -36,9 +37,9 @@ interface DropdownRadioItemContentProps {
    *  (`[reconnect]`), shown in the label's line. It gives way first when the
    *  line is short, so a long hint never squeezes the label away. */
   hint?: string | null
-  /** A short fact about the option, set at the end of the label's line (a
-   *  model's reasoning-effort range). It never squeezes the label: the label
-   *  truncates first. `asideTitle` is its tooltip, saying what it is. */
+  /** A short fact about the option (a model's reasoning-effort range), ahead
+   *  of the description: on the label's line it would take the label's room.
+   *  `asideTitle` is its tooltip, saying what it is. */
   aside?: string | null
   asideTitle?: string | null
 }
@@ -66,14 +67,20 @@ export function DropdownRadioItemContent({
 
   return (
     <div
-      className="w-full min-w-0 pr-2"
+      className="w-full min-w-0"
       title={normalizedHint ? `${label} ${normalizedHint}` : label}
     >
-      {/* The badges are `shrink-0` (Badge's own base class) so a long model
-          name truncates instead of squeezing them away. Wraps, because a
+      {/* The label comes first: badges that do not fit beside it go under it,
+          so a name is only cut when it is longer than the whole line. A
           scorecard row can carry a recommended chip plus several strength
           chips at once. */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-x-1.5",
+          (badge || strengthBadges.length > 0 || unavailable || limited) &&
+            "flex-wrap"
+        )}
+      >
         <p className="min-w-0 truncate">{label}</p>
         {normalizedHint ? (
           <span className="min-w-0 shrink-[3] truncate font-mono text-xs text-muted-foreground">
@@ -110,17 +117,15 @@ export function DropdownRadioItemContent({
             {limited}
           </Badge>
         ) : null}
-        {normalizedAside ? (
-          <span
-            className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
-            title={asideTitle?.trim() || undefined}
-          >
-            {normalizedAside}
-          </span>
-        ) : null}
       </div>
-      {normalizedDescription ? (
+      {normalizedAside || normalizedDescription ? (
         <p className="text-muted-foreground mt-0.5 text-xs leading-snug whitespace-pre-wrap wrap-break-word">
+          {normalizedAside ? (
+            <span title={asideTitle?.trim() || undefined}>
+              {normalizedAside}
+            </span>
+          ) : null}
+          {normalizedAside && normalizedDescription ? " · " : null}
           {normalizedDescription}
         </p>
       ) : null}

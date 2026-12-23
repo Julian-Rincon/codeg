@@ -7,8 +7,10 @@ import { useTranslations } from "next-intl"
 import { Eye, EyeOff, Loader2 } from "lucide-react"
 import { AgentIcon } from "@/components/agent-icon"
 import { workspacePathAfterLogin } from "@/lib/harness-link"
+import { homeRoute, replaceInto } from "@/lib/mobile-ui"
 import { withSrnResultAfterLogin } from "@/lib/srn-account/web-result"
 import { isDesktop } from "@/lib/platform"
+import { isReachedThroughRelay } from "@/lib/relay/embedded"
 import { PHANTOM_EMBLEM_SRC } from "@/lib/phantom-ui"
 import type { AgentType } from "@/lib/types"
 
@@ -22,6 +24,7 @@ const LOGIN_AGENTS: ReadonlyArray<{ type: AgentType; name: string }> = [
 import {
   codegAuthHeaders,
   probeProxyAuthentication,
+  signInWithAccessToken,
   unauthorizedSource,
 } from "@/lib/transport/web-auth"
 
@@ -60,7 +63,8 @@ export default function LoginPage() {
     if (isDesktop()) return
     let cancelled = false
     void probeProxyAuthentication().then((result) => {
-      if (!cancelled && result === "proxy") router.replace(afterLogin())
+      if (!cancelled && result === "proxy")
+        replaceInto(afterLogin(), router.replace)
     })
     return () => {
       cancelled = true
@@ -69,9 +73,13 @@ export default function LoginPage() {
 
   // Desktop users skip login entirely
   if (isDesktop()) {
-    router.replace("/workspace")
+    replaceInto(homeRoute(), router.replace)
     return null
   }
+  // Inside the relay Shell the Host's bridge signs this device in, so there
+  // is no token to ask for: the proxy check above answers at once and moves
+  // on to the workspace. Nothing to show meanwhile.
+  if (isReachedThroughRelay()) return null
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -90,8 +98,8 @@ export default function LoginPage() {
       })
 
       if (res.ok) {
-        localStorage.setItem("codeg_token", token.trim())
-        router.replace(afterLogin())
+        await signInWithAccessToken(token.trim())
+        replaceInto(afterLogin(), router.replace)
       } else if (
         res.status === 401 &&
         unauthorizedSource(res.headers.get("www-authenticate")) === "proxy"

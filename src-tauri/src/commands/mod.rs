@@ -49,6 +49,9 @@ pub mod custom_agents;
 pub use codeg_harness::commands::custom_skills;
 pub mod deepseek_settings;
 pub mod delegation;
+/// Direct access devices: each browser's own token, listed and removed
+/// (both runtimes; refused to a caller that came in through a relay).
+pub mod direct_devices;
 /// The settings page's "Experimental" group, "Experimental: Extensions"
 /// among it (both runtimes).
 pub mod experimental;
@@ -63,6 +66,7 @@ pub mod file_io;
 pub mod folder_commands;
 pub mod folder_links;
 pub use codeg_core::commands::folders;
+pub use codeg_acp::commands::inbox;
 pub use codeg_work::commands::forge;
 /// The `ui-render` skill and the agents it is enabled for (Skill Packs > UI).
 pub use codeg_harness::commands::generative_ui;
@@ -114,6 +118,9 @@ pub mod project_boot;
 pub mod question;
 pub mod quota_resume;
 pub mod quick_messages;
+/// Relay access: relays, pairing, paired devices (both runtimes; every
+/// command is refused to a caller that itself came in through a relay).
+pub mod relay;
 #[cfg(feature = "tauri-runtime")]
 pub mod remote_proxy;
 #[cfg(feature = "tauri-runtime")]

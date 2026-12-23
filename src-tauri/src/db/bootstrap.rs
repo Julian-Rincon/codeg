@@ -12,13 +12,15 @@ use std::path::Path;
 use super::error::DbError;
 use super::AppDatabase;
 use crate::commands::backup::restore::{
-    apply_pending_restore_on_startup, cleanup_transient_dirs, RestoreApplied,
+    apply_pending_restore_on_startup, cleanup_transient_dirs, finish_restored_access,
+    RestoreApplied,
 };
 
 pub async fn init_database(
     app_data_dir: impl AsRef<Path>,
     app_version: &str,
 ) -> Result<AppDatabase, DbError> {
+    let app_data_dir = app_data_dir.as_ref();
     let database = super::init_database_with(app_data_dir, app_version, |app_data_dir| {
         // Apply any pending restore BEFORE opening a connection — swapping
         // `codeg.db` under a live SQLite handle would corrupt it. A failure here
@@ -35,5 +37,10 @@ pub async fn init_database(
     .await?;
     // Phantom: the checkpoint hook on the shared prompt path writes here.
     crate::phantom::checkpoints::install_db(database.conn.clone());
+    // A restore keeps this computer's access settings (devices, tokens):
+    // they go into the restored database once the migrations have made the
+    // tables they belong in, before anything reads them. What cannot be
+    // kept is dropped, never taken from the backup.
+    finish_restored_access(app_data_dir)?;
     Ok(database)
 }
