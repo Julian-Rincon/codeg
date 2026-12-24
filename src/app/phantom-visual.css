@@ -32,3 +32,15 @@
     transparent
   );
 }
+
+/* ---------- 3. Panel derecho ---------- */
+.phantom-status-card {
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-xl);
+}
+.phantom-status-card > section + section {
+  border-top: 1px solid var(--hairline, var(--border));
+}
+.phantom-status-card:empty {
+  display: none;
+}

@@ -24,6 +24,7 @@ import { MessageNavScrollContext } from "@/components/message/message-nav-scroll
 import { ScrollArea } from "@/components/ui/scroll-area"
 import type { TabItem } from "@/stores/tab-store"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
+import { PhantomStatusCard } from "@/components/phantom/status-card"
 import {
   SessionDetailsInsights,
   type SessionDetailsAskTarget,
@@ -131,6 +132,7 @@ export function SessionDetailsTab() {
           <MessageNavScrollContext.Provider value={viewport}>
             <div className={SESSION_DETAILS_COLUMN}>
               <SessionDetailsCard summary={summary} model={model} />
+              {active ? <PhantomStatusCard /> : null}
               <SessionDetailsInsights
                 conversationId={activeRuntimeId}
                 dbConversationId={activeConversationTab?.conversationId ?? null}
@@ -149,6 +151,11 @@ export function SessionDetailsTab() {
             tab={focusedTab}
             pending={focusedTab.conversationId != null}
           />
+          {active ? (
+            <div className={SESSION_DETAILS_COLUMN}>
+              <PhantomStatusCard />
+            </div>
+          ) : null}
         </ScrollArea>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8 pb-10 text-center">

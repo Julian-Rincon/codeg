@@ -9,6 +9,10 @@ import enMessages from "@/i18n/messages/en.json"
 // this tab — they live in the bottom status bar now, on every platform. Stub
 // them so that if either is ever re-added here, its test id surfaces and the
 // "no actions bar" assertions below fail.
+// Phantom's status card reads stores of its own; not what is tested here.
+vi.mock("@/components/phantom/status-card", () => ({
+  PhantomStatusCard: () => null,
+}))
 vi.mock("./branch-dropdown", () => ({
   BranchDropdown: () => <div data-testid="branch-dropdown" />,
 }))
