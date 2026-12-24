@@ -26,6 +26,7 @@ import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { RosterEntry } from "@/lib/types"
+import { useNow } from "@/lib/usage-limits/use-now"
 import { cn } from "@/lib/utils"
 import { reloadRoster, useRoster } from "@/stores/personal-agent-roster-store"
 import { usePersonalAgentUi } from "@/stores/personal-agent-ui-store"
@@ -58,6 +59,7 @@ export function PhantomCaptainGrid({ onShowList }: { onShowList: () => void }) {
   const botName = useBotName()
   const personaText = usePersonaText()
   const dialogs = useSidebarRosterDialogs()
+  const now = useNow(30_000)
   useRosterUpkeep(snapshot != null && snapshot.status.engine !== "here")
 
   // La lectura que falla no avisa (el store la traga): pasado un rato sin
@@ -144,7 +146,7 @@ export function PhantomCaptainGrid({ onShowList }: { onShowList: () => void }) {
         // Three rows in view; more scroll inside the grid.
         <ul className="grid max-h-[15.5rem] grid-cols-4 gap-1 overflow-y-auto pt-1">
           {shown.map((b) => {
-            const view = viewOf(b.live, Date.now(), b.roster.unread_mark)
+            const view = viewOf(b.live, now, b.roster.unread_mark)
             const name = botName(b)
             const role = personaText(b)
             const chosen = routeId === "personalAgent" && b.id === currentId
