@@ -15,3 +15,20 @@
 :root:is([data-theme="phantom"], [data-theme="nexus"]) :is(h1, h2, h3) {
   text-wrap: balance;
 }
+
+/* ---------- 2. Barra izquierda ---------- */
+/* El asistente elegido, con un velo de su propio color (--pa-body ya lo da
+   data-pa-face); sin cara propia, del acento. */
+.phantom-captain-on,
+.phantom-captain-on:hover {
+  background: color-mix(
+    in oklab,
+    var(--pa-body, var(--primary)) 14%,
+    transparent
+  );
+  border-color: color-mix(
+    in oklab,
+    var(--pa-body, var(--primary)) 30%,
+    transparent
+  );
+}

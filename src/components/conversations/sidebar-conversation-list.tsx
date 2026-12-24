@@ -1034,6 +1034,8 @@ export interface SidebarConversationListProps {
    *  Defaults to on here; the Sidebar passes the user's preference, whose
    *  product default is OFF. */
   showAssistant?: boolean
+  /** Phantom: leave the assistants section out (they are drawn as a grid). */
+  hideAssistantsSection?: boolean
   sortMode?: SidebarSortMode
   sectionOrder?: SidebarSectionOrder
   /** When on, each repo's worktree child folders render as indented sub-groups
@@ -1067,6 +1069,7 @@ export function SidebarConversationList({
   ref,
   showCompleted = true,
   showAssistant = true,
+  hideAssistantsSection = false,
   sortMode = "created",
   sectionOrder = DEFAULT_SECTION_ORDER,
   showWorktrees = false,
@@ -1866,13 +1869,17 @@ export function SidebarConversationList({
         layout,
         groupExpanded: folderGroupExpanded,
         hideEmptyFolders: tagFilterActive,
-        assistants: { expanded: assistantsExpanded, count: assistantsCount },
+        // Phantom: left out while the sidebar draws them as a grid above.
+        assistants: hideAssistantsSection
+          ? undefined
+          : { expanded: assistantsExpanded, count: assistantsCount },
         recentGroupingMode,
         currentTime: recentDayStart,
       }),
     [
       assistantsExpanded,
       assistantsCount,
+      hideAssistantsSection,
       pinned,
       pinnedExpanded,
       reorderableFolderIds,

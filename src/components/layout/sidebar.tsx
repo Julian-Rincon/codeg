@@ -66,6 +66,8 @@ import {
   loadTagFilter,
   saveTagFilter,
   loadShowAssistant,
+  loadCaptainGrid,
+  saveCaptainGrid,
   loadShowCompleted,
   loadShowRecent,
   loadShowWorktrees,
@@ -101,6 +103,8 @@ import {
   SidebarTagFilterSubmenu,
 } from "@/components/conversations/sidebar-tag-filter"
 import { SidebarSectionOrderControl } from "./sidebar-section-order-control"
+import { PhantomCaptainGrid } from "@/components/phantom/captain-grid"
+import { PhantomSidebarShortcuts } from "@/components/phantom/sidebar-shortcuts"
 import { PhantomActiveSection } from "@/components/phantom/attention-sidebar-section"
 import { IslandTab, IslandTabStrip } from "./island-tab"
 import { SidebarListTools } from "./sidebar-list-tools"
@@ -205,12 +209,54 @@ function SidebarNavButton({
   )
 }
 
+/** A built-in route as an icon in the sidebar's line of routes: the same
+ *  name (tooltip and accessible name), selection and badge as its row had. */
+function SidebarNavIcon({
+  icon: Icon,
+  label,
+  hint,
+  onClick,
+  active,
+  trailing,
+}: {
+  icon: LucideIcon
+  label: string
+  /** What the page holds: in the accessible name. */
+  hint?: string
+  onClick: () => void
+  active?: boolean
+  trailing?: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "relative flex h-8 min-w-0 flex-1 items-center justify-center rounded-lg",
+        "text-muted-foreground outline-none transition-colors duration-150",
+        "hover:bg-sidebar-accent hover:text-sidebar-foreground",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        active &&
+          "bg-sidebar-primary/8 text-sidebar-foreground sidebar-row-selected"
+      )}
+    >
+      <Icon className="size-4 shrink-0" />
+      <span className="sr-only">{label}</span>
+      {hint ? <span className="sr-only">{hint}</span> : null}
+      {trailing}
+    </button>
+  )
+}
+
 // The assistants' badge lives with the assistants; the window title reads
 // it from here as before.
 export { useAssistantsBadge } from "@/components/personal-agent/use-assistants-badge"
 
 export function Sidebar() {
   const t = useTranslations("Folder.sidebar")
+  const tVisual = useTranslations("Phantom.visual")
   const { isOpen, toggle } = useSidebarContext()
   const { activeFolder } = useActiveFolder()
   const { openNewConversationTab, openChatModeTab } = useTabActions()
@@ -241,6 +287,8 @@ export function Sidebar() {
   const [showCompleted, setShowCompleted] = useState(false)
   const [showAssistant, setShowAssistant] = useState(false)
   const [showWorktrees, setShowWorktrees] = useState(true)
+  // The assistants as a grid above the list (default), or as its section.
+  const [captainGrid, setCaptainGrid] = useState(true)
   const [showRecent, setShowRecent] = useState(true)
   // Empty = every nav row shown, which is also the hydrated default — so the
   // pre-hydration render matches for a user who never hid one.
@@ -283,6 +331,7 @@ export function Sidebar() {
     setShowCompleted(loadShowCompleted())
     setShowAssistant(loadShowAssistant())
     setShowWorktrees(loadShowWorktrees())
+    setCaptainGrid(loadCaptainGrid())
     setShowRecent(loadShowRecent())
     setNavItems(loadNavItemVisibility())
     setSortMode(loadSortMode())
@@ -310,6 +359,11 @@ export function Sidebar() {
   const handleSetShowWorktrees = useCallback((value: boolean) => {
     setShowWorktrees(value)
     saveShowWorktrees(value)
+  }, [])
+
+  const handleSetCaptainGrid = useCallback((value: boolean) => {
+    setCaptainGrid(value)
+    saveCaptainGrid(value)
   }, [])
 
   const handleSetShowRecent = useCallback((value: boolean) => {
@@ -466,6 +520,13 @@ export function Sidebar() {
           >
             {t("showRecent")}
           </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={captainGrid}
+            onCheckedChange={handleSetCaptainGrid}
+            onSelect={(event) => event.preventDefault()}
+          >
+            {tVisual("gridAssistants")}
+          </DropdownMenuCheckboxItem>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSub>
@@ -621,6 +682,7 @@ export function Sidebar() {
           center on the same 0.875rem rail axis as the folder/conversation icons in
           the list below. Each row is a `group` so its shortcut hint reveals on
           hover / keyboard focus. */}
+        <PhantomSidebarShortcuts />
         <div className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1.5">
           <SidebarNavButton
             icon={SquarePen}
@@ -638,103 +700,109 @@ export function Sidebar() {
             window chrome (`LeftEdgeChrome`, plus the mobile `FolderTitleBar`),
             which — unlike this sidebar — never unmounts, so the button survives
             a collapse. ⌘K still works from anywhere. */}
-          {/* Each route row can be switched off from the view-options menu's
+          {/* The built-in routes, one icon each in a single line. */}
+          <div
+            className="flex items-center gap-1 empty:hidden"
+            data-phantom-routes=""
+          >
+            {/* Each route can be switched off from the view-options menu's
             "Navigation items" group — for a workspace that never uses one of
             them, this block is pure noise above the list. The routes stay
             reachable from the status bar's quick-actions menu either way.
             They all close the mobile Drawer on the way out, like tapping a
             conversation card (handled by the list wrapper below) — otherwise the
             page they just opened stays hidden behind the sidebar. */}
-          {isNavItemVisible(navItems, "automations") && (
-            <SidebarNavButton
-              icon={Zap}
-              label={t("automations")}
-              active={routeId === "automations"}
-              onClick={() => {
-                if (isMobile) toggle()
-                setRoute("automations")
-              }}
-              trailing={
-                unseenFailures > 0 ? (
-                  <span className="ml-auto inline-flex h-[0.9375rem] min-w-[0.9375rem] shrink-0 items-center justify-center rounded-4xl bg-destructive/15 px-1 font-mono text-[0.625rem] font-medium leading-none text-destructive">
-                    {unseenFailures}
-                  </span>
-                ) : null
-              }
-            />
-          )}
-          {isNavItemVisible(navItems, "tasks") && (
-            <SidebarNavButton
-              icon={ListTodo}
-              label={t("tasks")}
-              active={routeId === "tasks"}
-              onClick={() => {
-                if (isMobile) toggle()
-                setRoute("tasks")
-              }}
-              trailing={
-                attentionCount > 0 ? (
-                  // Attention (not failure): tasks waiting on the user — primary
-                  // tint like the shortcut chips, not destructive.
-                  <span className="ml-auto inline-flex h-[0.9375rem] min-w-[0.9375rem] shrink-0 items-center justify-center rounded-4xl bg-primary/10 px-1 font-mono text-[0.625rem] font-medium leading-none text-primary">
-                    {attentionCount}
-                  </span>
-                ) : null
-              }
-            />
-          )}
-          {isNavItemVisible(navItems, "forge") && (
-            <SidebarNavButton
-              icon={LayoutTemplate}
-              label={t("forge")}
-              active={routeId === "forge"}
-              onClick={() => {
-                if (isMobile) toggle()
-                setRoute("forge")
-              }}
-            />
-          )}
-          {isNavItemVisible(navItems, "canvas") && (
-            <SidebarNavButton
-              icon={MapIcon}
-              label={t("canvas")}
-              active={routeId === "canvas"}
-              onClick={() => {
-                if (isMobile) toggle()
-                // Coming from elsewhere returns to the canvas that was open;
-                // clicking it again from inside one goes up to the list — the
-                // route's own home, like re-tapping an active tab.
-                if (routeId === "canvas") {
-                  useCanvasBoardsStore.getState().closeBoard()
+            {isNavItemVisible(navItems, "automations") && (
+              <SidebarNavIcon
+                icon={Zap}
+                label={t("automations")}
+                active={routeId === "automations"}
+                onClick={() => {
+                  if (isMobile) toggle()
+                  setRoute("automations")
+                }}
+                trailing={
+                  unseenFailures > 0 ? (
+                    <span className="absolute -end-0.5 -top-0.5 inline-flex h-[0.9375rem] min-w-[0.9375rem] shrink-0 items-center justify-center rounded-4xl bg-destructive/15 px-1 font-mono text-[0.625rem] font-medium leading-none text-destructive">
+                      {unseenFailures}
+                    </span>
+                  ) : null
                 }
-                setRoute("canvas")
-              }}
-            />
-          )}
-          {isNavItemVisible(navItems, "harness") && (
-            <SidebarNavButton
-              icon={DraftingCompass}
-              label={t("harness")}
-              hint={t("harnessHint")}
-              active={routeId === "harness"}
-              onClick={() => {
-                if (isMobile) toggle()
-                // Opens on the section the page was last on: which one that is
-                // lives in HarnessViewProvider, not in the route.
-                setRoute("harness")
-              }}
-              trailing={
-                harnessUpdates > 0 ? (
-                  // Updates waiting (not a failure): the To-dos chip's primary
-                  // tint.
-                  <HarnessUpdatesBadge
-                    count={harnessUpdates}
-                    className="ml-auto"
-                  />
-                ) : null
-              }
-            />
-          )}
+              />
+            )}
+            {isNavItemVisible(navItems, "tasks") && (
+              <SidebarNavIcon
+                icon={ListTodo}
+                label={t("tasks")}
+                active={routeId === "tasks"}
+                onClick={() => {
+                  if (isMobile) toggle()
+                  setRoute("tasks")
+                }}
+                trailing={
+                  attentionCount > 0 ? (
+                    // Attention (not failure): tasks waiting on the user — primary
+                    // tint like the shortcut chips, not destructive.
+                    <span className="absolute -end-0.5 -top-0.5 inline-flex h-[0.9375rem] min-w-[0.9375rem] shrink-0 items-center justify-center rounded-4xl bg-primary/10 px-1 font-mono text-[0.625rem] font-medium leading-none text-primary">
+                      {attentionCount}
+                    </span>
+                  ) : null
+                }
+              />
+            )}
+            {isNavItemVisible(navItems, "forge") && (
+              <SidebarNavIcon
+                icon={LayoutTemplate}
+                label={t("forge")}
+                active={routeId === "forge"}
+                onClick={() => {
+                  if (isMobile) toggle()
+                  setRoute("forge")
+                }}
+              />
+            )}
+            {isNavItemVisible(navItems, "canvas") && (
+              <SidebarNavIcon
+                icon={MapIcon}
+                label={t("canvas")}
+                active={routeId === "canvas"}
+                onClick={() => {
+                  if (isMobile) toggle()
+                  // Coming from elsewhere returns to the canvas that was open;
+                  // clicking it again from inside one goes up to the list — the
+                  // route's own home, like re-tapping an active tab.
+                  if (routeId === "canvas") {
+                    useCanvasBoardsStore.getState().closeBoard()
+                  }
+                  setRoute("canvas")
+                }}
+              />
+            )}
+            {isNavItemVisible(navItems, "harness") && (
+              <SidebarNavIcon
+                icon={DraftingCompass}
+                label={t("harness")}
+                hint={t("harnessHint")}
+                active={routeId === "harness"}
+                onClick={() => {
+                  if (isMobile) toggle()
+                  // Opens on the section the page was last on: which one that is
+                  // lives in HarnessViewProvider, not in the route.
+                  setRoute("harness")
+                }}
+                trailing={
+                  harnessUpdates > 0 ? (
+                    // Updates waiting (not a failure): the To-dos chip's primary
+                    // tint.
+                    <HarnessUpdatesBadge
+                      count={harnessUpdates}
+                      className="absolute -end-0.5 -top-0.5"
+                    />
+                  ) : null
+                }
+              />
+            )}
+          </div>
           {/* Extension pages, after the built-in routes, one per extension by
             id. The icon is the panel's own (a packaged image or a lucide
             name), in the glyph's slot; the extension name follows the
@@ -790,6 +858,11 @@ export function Sidebar() {
               : undefined
           }
         >
+          {captainGrid && !activeExtensionView ? (
+            <PhantomCaptainGrid
+              onShowList={() => handleSetCaptainGrid(false)}
+            />
+          ) : null}
           <PhantomActiveSection />
           {/* An extension's sidebar view takes the list's place (plan §8.5).
             The list stays mounted, hidden by itself while the view shows,
@@ -806,6 +879,7 @@ export function Sidebar() {
             ref={listRef}
             showCompleted={showCompleted}
             showAssistant={showAssistant}
+            hideAssistantsSection={captainGrid}
             showWorktrees={showWorktrees}
             showRecent={showRecent}
             sortMode={sortMode}

@@ -649,3 +649,24 @@ export function saveExtensionSidebarView(key: string | null): void {
     /* ignore */
   }
 }
+
+const CAPTAIN_GRID_KEY = "phantom:captain-grid"
+
+/** Phantom: the assistants as a grid above the list (on unless switched off). */
+export function loadCaptainGrid(): boolean {
+  if (typeof window === "undefined") return true
+  try {
+    return localStorage.getItem(CAPTAIN_GRID_KEY) !== "false"
+  } catch {
+    return true
+  }
+}
+
+export function saveCaptainGrid(value: boolean): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(CAPTAIN_GRID_KEY, String(value))
+  } catch {
+    /* ignore */
+  }
+}

@@ -98,6 +98,14 @@ vi.mock("@/components/conversations/sidebar-conversation-list", async () => {
     },
   }
 })
+// Phantom's shortcuts and assistants grid have their own tests (they read
+// stores and contexts this file does not provide).
+vi.mock("@/components/phantom/sidebar-shortcuts", () => ({
+  PhantomSidebarShortcuts: () => null,
+}))
+vi.mock("@/components/phantom/captain-grid", () => ({
+  PhantomCaptainGrid: () => null,
+}))
 vi.mock("@/components/conversations/conversation-tags-manager", () => ({
   openConversationTagsManager: spies.openConversationTagsManager,
 }))
@@ -655,7 +663,8 @@ describe("Sidebar — Harness row", () => {
   it("names what the page holds after its label", () => {
     renderSidebar()
     const hint = within(harnessRow()).getByText("Skills · MCP")
-    expect(hint.className).toContain("text-muted-foreground")
+    // An icon in the line of routes: the hint is read out, not drawn.
+    expect(hint.className).toContain("sr-only")
     // The title stays the label alone: the rows are told apart by it.
     expect(harnessRow()).toHaveAttribute("title", "Harness Engineering")
   })
@@ -671,7 +680,8 @@ describe("Sidebar — Harness row", () => {
     const badge = within(row).getByTitle("3 updates available")
     expect(within(badge).getByText("3")).toHaveAttribute("aria-hidden", "true")
     expect(badge.className).toContain("bg-primary/10")
-    expect(badge.className).toContain("ml-auto")
+    // On the icon's corner.
+    expect(badge.className).toContain("absolute")
   })
 
   it("says one update in the singular", () => {
