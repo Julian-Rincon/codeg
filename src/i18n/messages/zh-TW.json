@@ -192,7 +192,8 @@
       "sectionDescription": "工作區裡對話、檔案、終端機等面板之間的間距。",
       "options": {
         "compact": "緊湊",
-        "roomy": "寬鬆"
+        "roomy": "寬鬆",
+        "medium": "適中"
       }
     },
     "chatAnimations": {
@@ -3908,7 +3909,8 @@
         "bypassConfirm": "The agent will run everything without asking for permission. Continue?",
         "bypassConfirmCancel": "Cancel",
         "bypassConfirmAccept": "Continue",
-        "promptSuggestionHint": "空白鍵填入"
+        "promptSuggestionHint": "空白鍵填入",
+        "writeWhileOffline": "可以先寫，連上後再傳送"
       },
       "messageQueue": {
         "addToQueue": "加入佇列",
@@ -6411,7 +6413,20 @@
     "versionChangedDescription": "此頁面仍是 {version}，重新整理後即可使用伺服器上的版本。",
     "reloadPage": "重新整理",
     "relayRefusedTitle": "連線被拒絕",
-    "relayRefusedDescription": "電腦上的 Codeg 拒絕了此裝置。請重新整理後再連線；如果仍被拒絕，請在電腦上重新連線此裝置。"
+    "relayRefusedDescription": "電腦上的 Codeg 拒絕了此裝置。請重新整理後再連線；如果仍被拒絕，請在電腦上重新連線此裝置。",
+    "connecting": "正在連線…",
+    "reconnecting": "正在重新連線…",
+    "phoneOffline": "手機沒有網路",
+    "deviceOffline": "這台裝置沒有網路",
+    "serverUnreachable": "連不上伺服器",
+    "computerOffline": "{name} 不在線上",
+    "computerUnreachable": "連不上 {name}",
+    "theComputer": "電腦",
+    "retry": "重試",
+    "retrying": "正在重試…",
+    "phoneRemovedTitle": "這支手機已被移除",
+    "phoneRemovedDescription": "電腦不再接受這支手機。重新加入這台電腦後，就能繼續在這裡使用。",
+    "addAgain": "重新加入"
   },
   "RelayApp": {
     "uploadTooLarge": "經中繼存取時單一檔案不能超過 512 MB"
@@ -15087,7 +15102,10 @@
         "autoAnswerHint": "允許這個擴充替你回應智慧體的權限請求（鉤子和 permissions/respond 都算）。關掉後它的決定一律不生效，請求照常交給你。由 Codeg 提供。",
         "autoAnswerFailed": "變更自動回應權限失敗",
         "noOtherSettings": "沒有其他設定項。",
-        "fromCodeg": "由 Codeg 提供"
+        "fromCodeg": "由 Codeg 提供",
+        "keepPages": "允許頁面在背景保留",
+        "keepPagesHint": "切換到其他頁面後，這個擴充的頁面仍保持開啟，回來時和離開時一樣；它們會繼續執行並佔用記憶體。關掉後，離開頁面就立即關閉，回來時重新載入。",
+        "keepPagesFailed": "變更頁面背景保留失敗"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",

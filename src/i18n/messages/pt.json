@@ -192,7 +192,8 @@
       "sectionDescription": "O espaço entre os painéis do espaço de trabalho, como conversas, arquivos e o terminal.",
       "options": {
         "compact": "Compacto",
-        "roomy": "Amplo"
+        "roomy": "Amplo",
+        "medium": "Médio"
       }
     },
     "chatAnimations": {
@@ -3908,7 +3909,8 @@
         "bypassConfirm": "The agent will run everything without asking for permission. Continue?",
         "bypassConfirmCancel": "Cancel",
         "bypassConfirmAccept": "Continue",
-        "promptSuggestionHint": "Espaço para usar"
+        "promptSuggestionHint": "Espaço para usar",
+        "writeWhileOffline": "Escreva agora e envie ao conectar"
       },
       "messageQueue": {
         "addToQueue": "Adicionar à fila",
@@ -6411,7 +6413,20 @@
     "versionChangedDescription": "Esta página ainda está na versão {version}. Recarregue-a para usar a versão do servidor.",
     "reloadPage": "Recarregar",
     "relayRefusedTitle": "Conexão recusada",
-    "relayRefusedDescription": "O Codeg no computador recusou este dispositivo. Recarregue para conectar de novo; se continuar recusando, conecte este dispositivo novamente a partir do computador."
+    "relayRefusedDescription": "O Codeg no computador recusou este dispositivo. Recarregue para conectar de novo; se continuar recusando, conecte este dispositivo novamente a partir do computador.",
+    "connecting": "Conectando…",
+    "reconnecting": "Reconectando…",
+    "phoneOffline": "O telefone está sem conexão",
+    "deviceOffline": "Este dispositivo está sem conexão",
+    "serverUnreachable": "Não foi possível acessar o servidor",
+    "computerOffline": "{name} está offline",
+    "computerUnreachable": "Não foi possível acessar {name}",
+    "theComputer": "o computador",
+    "retry": "Tentar novamente",
+    "retrying": "Tentando…",
+    "phoneRemovedTitle": "Este telefone foi removido",
+    "phoneRemovedDescription": "O computador não aceita mais este telefone. Adicione o computador novamente para continuar usando-o aqui.",
+    "addAgain": "Adicionar novamente"
   },
   "RelayApp": {
     "uploadTooLarge": "Arquivos com mais de 512 MB não podem ser enviados pelo acesso via relay."
@@ -15087,7 +15102,10 @@
         "autoAnswerHint": "Permite que esta extensão responda por você aos pedidos de permissão dos agentes (o hook dela e permissions/respond contam). Desativado: as respostas dela nunca têm efeito e os pedidos chegam a você como sempre. Fornecido pelo Codeg.",
         "autoAnswerFailed": "Não foi possível mudar a resposta automática de permissões",
         "noOtherSettings": "Não há outras configurações.",
-        "fromCodeg": "Fornecido pelo Codeg"
+        "fromCodeg": "Fornecido pelo Codeg",
+        "keepPages": "Manter as páginas abertas em segundo plano",
+        "keepPagesHint": "Quando você vai para outra página, as páginas desta extensão ficam como você as deixou. Elas continuam em execução e usando memória. Desativado: uma página é fechada assim que você sai dela e recarrega quando você volta.",
+        "keepPagesFailed": "Não foi possível mudar se as páginas ficam abertas"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",

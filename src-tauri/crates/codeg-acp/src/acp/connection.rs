@@ -8451,7 +8451,7 @@ fn build_grok_set_model_params(
 /// has no typed request for. Always opts into the 0.64.0
 /// `promptRequired` idle contract; codeg only enables native steering for
 /// adapters proven to honor it AND to keep the owning prompt in flight across
-/// the steered work (claude-agent-acp 0.65.0 / #958, codex-acp 2.4.0 / #593 —
+/// the steered work (claude-agent-acp 0.65.0 / #958, codex-acp 2.4.0 / #593, … —
 /// see [`synthesize_native_steering`] and
 /// `registry::steering_prompt_required_min_version`), but the caller still
 /// handles every outcome in case the proof was wrong.
@@ -9847,8 +9847,9 @@ fn build_client_capabilities(
         );
     }
     // Kimi Code reads `session.notices` alone of `clientCapabilities.session`
-    // (2.9.0, `AcpSession`'s `notices` flag), and uses it for one thing: a
-    // model request it is about to retry. With it, each retry is a `warning`
+    // (2.9.0, `AcpSession`'s `notices` flag), and uses it for a model request
+    // it is about to retry (from 2.11.0 also to say that its experimental
+    // `auto_review` is unavailable). With it, each retry is a `warning`
     // notice, which `kimi_retry_event` turns into the retry banner; without
     // it, the same text is a reply chunk ("Model request failed; retrying
     // (attempt N) · in 1s · rate_limit · 429 · …"), spliced into the live reply
@@ -17157,7 +17158,7 @@ fn stop_reason_to_str(reason: StopReason) -> &'static str {
 /// How long after the answer to a prompt that a Stop cancelled codeg holds
 /// CodeBuddy's next prompt.
 ///
-/// CodeBuddy (2.171.0 through 2.191.3) answers a `session/prompt` that starts
+/// CodeBuddy (2.171.0 through 2.191.6) answers a `session/prompt` that starts
 /// within 500 ms of a `session/cancel` it took mid-turn with `cancelled`, and
 /// does not run the prompt or keep it in its history (`isCancelBarrierActive`
 /// in its ACP view). It arms that barrier while it handles the cancel, before
@@ -17238,7 +17239,7 @@ async fn wait_out_prompt_cancel(held: &mut HeldPrompt) {
 /// CodeBuddy's stop reason for a prompt codeg did not cancel.
 ///
 /// After a Stop that caught a permission request, CodeBuddy (2.171.0 through
-/// 2.191.3) answers the next prompt it runs `cancelled` even though that
+/// 2.191.6) answers the next prompt it runs `cancelled` even though that
 /// prompt ran to the end: its forwarding keeps the session's aborted signal
 /// from the Stop. Such an answer carries `_meta["codebuddy.ai/finishReason"]:
 /// "stop"`, which a cancelled run never has. A prompt codeg cancelled never
@@ -17990,13 +17991,16 @@ const SESSION_GONE_MARKERS: &[&str] =
 /// for those is pure self-harm — the user waits out a full respawn for a turn
 /// that merely failed.
 ///
-/// Only five families stay terminal:
+/// Only six families stay terminal:
 ///  - `ResourceNotFound` — the agent has no record of the session id codeg
 ///    just prompted on, so the handle this connection holds is void.
 ///  - [`kimi_session_stale`] — Kimi Code's word that another process wrote the
 ///    session after this connection opened it. Every later prompt here fails
 ///    the same way, and the remedy Kimi names ("Close and reopen the
 ///    session") takes a new connection.
+///  - [`codebuddy_session_reset`] — CodeBuddy's word that a `/new` or `/clear`
+///    moved this connection off the session. Every later prompt here fails the
+///    same way.
 ///  - [`SESSION_GONE_MARKERS`] — the agent answered to say its session or
 ///    process is gone. Keeping the connection would leave an entry whose every
 ///    future prompt fails the same way.
@@ -18022,7 +18026,7 @@ fn prompt_rejection_is_terminal(e: &agent_client_protocol::Error) -> bool {
     if matches!(e.code, agent_client_protocol::schema::v1::ErrorCode::ResourceNotFound) {
         return true;
     }
-    if kimi_session_stale(e) {
+    if kimi_session_stale(e) || codebuddy_session_reset(e) {
         return true;
     }
     if codex_app_server_lost(e) == Some(false) {
@@ -18053,6 +18057,20 @@ fn kimi_session_stale(e: &agent_client_protocol::Error) -> bool {
         .and_then(|data| data.get("code"))
         .and_then(serde_json::Value::as_str)
         == Some("session.stale")
+}
+
+/// CodeBuddy's refusal of a prompt on a session its `/new` or `/clear` left
+/// behind: -32602 with `data.code: "SESSION_RESET"` and "Session … has been
+/// reset (e.g. by /new or /clear) and no longer accepts prompts. …" (since
+/// 2.191.5; before, the prompt was never answered). Only that process refuses
+/// it: a new one loads the session with its history and prompts normally
+/// (measured on 2.191.6).
+fn codebuddy_session_reset(e: &agent_client_protocol::Error) -> bool {
+    e.data
+        .as_ref()
+        .and_then(|data| data.get("code"))
+        .and_then(serde_json::Value::as_str)
+        == Some("SESSION_RESET")
 }
 
 /// Whether `e` is the runtime saying no answer can arrive on this connection
@@ -18402,19 +18420,21 @@ impl TurnOutputProbe {
     /// The one of the turn's last reply chunks that told `failure`, whole.
     ///
     /// The retired standalone server worded its account as `failure.text`.
-    /// `agy acp` sends `\n⚠ <words>\n`, the words being what it stored
-    /// (`failure.told`): usually the raw executor error.
+    /// `agy acp` sends `\n⚠ <words>\n`, the words starting with what it stored
+    /// (`failure.told`): the raw executor error, or a sentence of its own that
+    /// a link or the raw error may follow.
     fn told(&self, failure: &crate::parsers::antigravity::TurnFailure) -> Option<&str> {
-        let says = |words: &str, chunk: &str| !words.trim().is_empty() && chunk == words.trim();
+        let (text, told) = (failure.text.trim(), failure.told.trim());
         self.antigravity_chunks
             .iter()
             .rev()
             .map(String::as_str)
             .find(|chunk| {
-                says(&failure.text, chunk)
-                    || chunk
-                        .strip_prefix('⚠')
-                        .is_some_and(|words| says(&failure.told, words.trim_start()))
+                (!text.is_empty() && *chunk == text)
+                    || (!told.is_empty()
+                        && chunk
+                            .strip_prefix('⚠')
+                            .is_some_and(|words| words.trim_start().starts_with(told)))
             })
     }
 
@@ -19048,9 +19068,10 @@ async fn run_conversation_loop(
                     s.asserted_config_values.clear();
                     crate::acp::ext_launch::take_pending_instructions(&mut s)
                 };
-                // Cursor's ACP store carries no per-turn timestamps at all
-                // (see `crate::turn_timings`), so codeg journals its own
-                // observation of the turn span: hash + ordinal here (before
+                // Cursor's ACP store omits root `turn_timings` (and older or
+                // run-record-free turns lack a complete prompt → `end_turn`
+                // wall span — see `crate::turn_timings`), so codeg journals its
+                // own observation of the turn span: hash + ordinal here (before
                 // the blocks are consumed), the send stamp after the
                 // `UserMessage` broadcast below, the append at TurnComplete.
                 // The hash of the outgoing text blocks is what the history
@@ -22530,10 +22551,12 @@ fn opencode_retry_event(
 /// ([`AcpEvent::TurnRetrying`]), or `None` for any other notice.
 ///
 /// Kimi (2.9.0) sends one `warning` notice per model request it is about to
-/// retry, and nothing else as a notice (`retryingToSessionUpdate` in its
-/// `acp-server/src/events-map.ts`). As toasts they would stack one per
-/// attempt, since each title names its attempt; the banner is where every
-/// other agent's retry goes, and it clears itself when the step streams again.
+/// retry (`retryingToSessionUpdate` in its `acp-server/src/events-map.ts`).
+/// Its only other notice, "Tool approval review unavailable" (2.11.0, with
+/// the experimental `auto_review` on), stays a toast. Retries as toasts would
+/// stack one per attempt, since each title names its attempt; the banner is
+/// where every other agent's retry goes, and it clears itself when the step
+/// streams again.
 /// The notice is built from structured fields, which are recovered here:
 ///
 /// - title `Model request failed; retrying (attempt N)`, `N` being Kimi's
@@ -26423,8 +26446,9 @@ fn resolve_rewritten_title(
 /// to reconnect ("MCP connection lost — reconnecting…", which 2.5.2 sends on
 /// every call to a tool whose server came back with a changed definition),
 /// from an MCP server's `authenticate` tool (the URL to open, then
-/// "Authorized — reconnecting <server>…"), and from the background-task wait
-/// (behind Kimi's `wait_for` flag).
+/// "Authorized — reconnecting <server>…"), and from a `TaskOutput` call that
+/// waits for a background task ("Waiting 5s / 20s · 1 background task still
+/// running", once a second; 2.11.0, before it `WaitFor` behind a flag).
 fn kimi_status_frame(
     agent_type: AgentType,
     fields: &agent_client_protocol::schema::v1::ToolCallUpdateFields,
@@ -38902,6 +38926,30 @@ mod tests {
             Some(&advertised),
             None
         ));
+        // Kimi Code ships steering in 2.11.0. Its canaries advertise it too,
+        // but are prereleases of the floor.
+        for (version, native) in [
+            ("2.11.0", true),
+            ("2.11.1", true),
+            ("2.10.2", false),
+            ("2.11.0-canary.20261223020331-93c9c80", false),
+        ] {
+            assert_eq!(
+                synthesize_native_steering(
+                    AgentType::KimiCode,
+                    Some(&advertised),
+                    Some(&Implementation::new("Kimi Code CLI", version)),
+                ),
+                native,
+                "kimi {version}"
+            );
+        }
+        // What 2.10.2 really sends: no `_meta` at all.
+        assert!(!synthesize_native_steering(
+            AgentType::KimiCode,
+            None,
+            Some(&Implementation::new("Kimi Code CLI", "2.10.2"))
+        ));
         // Runtime proof gate: 0.64.1 advertises steering identically but still
         // settles the owning prompt on a mid-generation `injected` (#934, fixed
         // in 0.65.0 by #958). Launch prefers a PATH-resolved install over the
@@ -45210,6 +45258,16 @@ mod tests {
             probe.told(&refused),
             Some("⚠ Error 403, Message: Not eligible.")
         );
+
+        // Behind its own sentence agy puts the raw error (1.6.3, verbatim but
+        // for the error) or an appeal link.
+        let own = "Our servers are experiencing high traffic right now, please try again in a \
+                   minute.";
+        let busy = failure(own, own);
+        assert_eq!(probe.told(&busy), None);
+        let told = format!("⚠ {own} (agent executor error: Error 503, Message: Busy.)");
+        probe.note_update(AgentType::Antigravity, &chunk(&format!("\n{told}\n")));
+        assert_eq!(probe.told(&busy), Some(told.as_str()));
     }
 
     /// The classifier's whole purpose is to separate "we went blind" from
@@ -45867,6 +45925,24 @@ mod tests {
         }));
         assert!(!kimi_session_stale(&occupied));
         assert!(!prompt_rejection_is_terminal(&occupied));
+    }
+
+    // CodeBuddy 2.191.6, verbatim but for the shortened ids: the answer to
+    // every prompt on a session after a `/new` in it.
+    #[test]
+    fn a_reset_codebuddy_session_ends_the_connection() {
+        let reset: agent_client_protocol::Error = serde_json::from_value(serde_json::json!({
+            "code": -32602,
+            "message": "Session 01a2a348-2dd6 has been reset (e.g. by /new or /clear) and no \
+                        longer accepts prompts. Continue with session 01a2a348-4688.",
+            "data": {
+                "code": "SESSION_RESET",
+                "sessionId": "01a2a348-2dd6",
+                "newSessionId": "01a2a348-4688"
+            }
+        }))
+        .expect("codebuddy's error parses");
+        assert!(prompt_rejection_is_terminal(&reset), "{reset}");
     }
 
     /// Plays an agent over the raw pipe: waits for codeg's first frame (the

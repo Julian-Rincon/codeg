@@ -192,7 +192,8 @@
       "sectionDescription": "ワークスペース内の会話・ファイル・ターミナルなどのパネル同士の間隔です。",
       "options": {
         "compact": "コンパクト",
-        "roomy": "ゆったり"
+        "roomy": "ゆったり",
+        "medium": "標準"
       }
     },
     "chatAnimations": {
@@ -3908,7 +3909,8 @@
         "bypassConfirm": "The agent will run everything without asking for permission. Continue?",
         "bypassConfirmCancel": "Cancel",
         "bypassConfirmAccept": "Continue",
-        "promptSuggestionHint": "スペースで入力"
+        "promptSuggestionHint": "スペースで入力",
+        "writeWhileOffline": "先に入力できます。接続後に送信してください"
       },
       "messageQueue": {
         "addToQueue": "キューに追加",
@@ -6411,7 +6413,20 @@
     "versionChangedDescription": "このページはまだ {version} です。再読み込みするとサーバーのバージョンを使用します。",
     "reloadPage": "再読み込み",
     "relayRefusedTitle": "接続が拒否されました",
-    "relayRefusedDescription": "コンピューター上の Codeg がこのデバイスを拒否しました。再読み込みして接続し直してください。拒否が続く場合は、コンピューター側でこのデバイスをもう一度接続してください。"
+    "relayRefusedDescription": "コンピューター上の Codeg がこのデバイスを拒否しました。再読み込みして接続し直してください。拒否が続く場合は、コンピューター側でこのデバイスをもう一度接続してください。",
+    "connecting": "接続しています…",
+    "reconnecting": "再接続しています…",
+    "phoneOffline": "スマートフォンがオフラインです",
+    "deviceOffline": "このデバイスはオフラインです",
+    "serverUnreachable": "サーバーに接続できません",
+    "computerOffline": "{name} はオフラインです",
+    "computerUnreachable": "{name} に接続できません",
+    "theComputer": "コンピューター",
+    "retry": "再試行",
+    "retrying": "再試行中…",
+    "phoneRemovedTitle": "このスマートフォンは削除されました",
+    "phoneRemovedDescription": "コンピューターはこのスマートフォンを受け付けなくなりました。引き続き使うには、コンピューターを追加し直してください。",
+    "addAgain": "追加し直す"
   },
   "RelayApp": {
     "uploadTooLarge": "リレー経由のアクセスでは 512 MB を超えるファイルはアップロードできません。"
@@ -15087,7 +15102,10 @@
         "autoAnswerHint": "この拡張機能が、エージェントの権限リクエストにあなたの代わりに応答できるようにします（フックと permissions/respond の両方）。オフにすると応答は一切反映されず、リクエストはいつも通りあなたに届きます。Codeg が提供します。",
         "autoAnswerFailed": "権限の自動応答を変更できませんでした",
         "noOtherSettings": "ほかの設定はありません。",
-        "fromCodeg": "Codeg が提供"
+        "fromCodeg": "Codeg が提供",
+        "keepPages": "ページをバックグラウンドで開いたままにする",
+        "keepPagesHint": "別のページに移動しても、この拡張機能のページは離れたときの状態のまま残ります。その間も動作し、メモリを使用します。オフにすると、ページは離れた時点で閉じ、戻ったときに読み込み直します。",
+        "keepPagesFailed": "ページを開いたままにする設定を変更できませんでした"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",
