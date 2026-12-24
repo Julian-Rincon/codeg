@@ -1,0 +1,17 @@
+/* Visual limpia de Phantom (docs/phantom/2026-12-24-visual-limpia.md).
+   En archivo propio para que las fusiones con Codeg no choquen. No define
+   colores nuevos: todo sale de las variables de los temas phantom y nexus. */
+
+/* ---------- 1. Superficies, bordes, tipografía ---------- */
+:root:is([data-theme="phantom"], [data-theme="nexus"]) {
+  /* Borde de 1 px casi invisible: el del tema, a poco más de la mitad. */
+  --hairline: color-mix(in oklab, var(--border) 60%, transparent);
+  --island-edge: var(--hairline);
+}
+/* Con imagen de fondo el borde fuerte sigue haciendo falta. */
+:root:is([data-theme="phantom"], [data-theme="nexus"])[data-workspace-bg="on"] {
+  --island-edge: var(--ws-island-edge);
+}
+:root:is([data-theme="phantom"], [data-theme="nexus"]) :is(h1, h2, h3) {
+  text-wrap: balance;
+}

@@ -10,6 +10,7 @@
 @import "@fontsource/michroma/latin-400.css";
 @import "@fontsource-variable/fira-code";
 @import "@fontsource-variable/geist-mono";
+@import "./phantom-visual.css";
 @custom-variant dark (&:is(.dark *));
 /* json-render's shadcn components (the cards in components/message/
    json-render-block.tsx) carry their Tailwind classes in node_modules, which
