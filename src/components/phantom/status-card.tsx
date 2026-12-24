@@ -52,7 +52,7 @@ import { useTabStore } from "@/stores/tab-store"
 import { useUsageLimitsStore } from "@/stores/usage-limits-store"
 
 /** How long the quota may stay unread before it says it could not be. */
-const QUOTA_WAIT_MS = 10_000
+const LOAD_WAIT_MS = 10_000
 const MAX_AUTOMATIONS = 4
 
 const LINK = cn(
@@ -237,7 +237,13 @@ function AutomationRow({ automation }: { automation: Automation }) {
 
 function Automations() {
   const t = useTranslations("Phantom.visual")
-  const { automations } = useAutomationsView()
+  const { automations, loaded, refetch } = useAutomationsView()
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (loaded) return
+    const id = window.setTimeout(() => setLate(true), LOAD_WAIT_MS)
+    return () => window.clearTimeout(id)
+  }, [loaded])
   const { setRoute } = useWorkbenchRoute()
   return (
     <Section
@@ -252,7 +258,22 @@ function Automations() {
         </button>
       }
     >
-      {automations.length === 0 ? (
+      {!loaded ? (
+        late ? (
+          <p className="text-[0.75rem] text-muted-foreground" role="status">
+            {t("loadError")}{" "}
+            <button
+              type="button"
+              className={cn(LINK, "underline")}
+              onClick={() => void refetch()}
+            >
+              {t("retry")}
+            </button>
+          </p>
+        ) : (
+          <Skeleton className="h-9 w-full rounded-md" />
+        )
+      ) : automations.length === 0 ? (
         <p className="text-[0.75rem] text-muted-foreground">
           {t("automationsEmpty")}
         </p>
@@ -324,7 +345,7 @@ function Quota() {
   useEffect(() => {
     ensure()
     if (loaded) return
-    const id = window.setTimeout(() => setLate(true), QUOTA_WAIT_MS)
+    const id = window.setTimeout(() => setLate(true), LOAD_WAIT_MS)
     return () => window.clearTimeout(id)
   }, [ensure, loaded])
   // On screen is someone looking: the figures refresh as on the limits page.

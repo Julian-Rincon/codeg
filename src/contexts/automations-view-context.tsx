@@ -21,6 +21,8 @@ interface AutomationsViewContextValue {
   /** Sum of unseen failed runs — drives the sidebar badge. */
   unseenFailures: number
   refetch: () => Promise<void>
+  /** Ya llegó al menos una lectura: antes, una lista vacía no dice nada. */
+  loaded: boolean
 }
 
 const AutomationsViewContext =
@@ -47,6 +49,7 @@ export function useAutomationsView() {
 
 export function AutomationsViewProvider({ children }: { children: ReactNode }) {
   const [automations, setAutomations] = useState<Automation[]>([])
+  const [loaded, setLoaded] = useState(false)
   const reqRef = useRef(0)
 
   const refetch = useCallback(async () => {
@@ -55,7 +58,10 @@ export function AutomationsViewProvider({ children }: { children: ReactNode }) {
       const list = await automationList()
       // Drop stale responses; keep the previous list on transient error rather
       // than blanking the view (matches CONVERSATION_CHANGED_EVENT consumers).
-      if (id === reqRef.current) setAutomations(list)
+      if (id === reqRef.current) {
+        setAutomations(list)
+        setLoaded(true)
+      }
     } catch {
       // ignore — a later event/refetch recovers
     }
@@ -97,8 +103,8 @@ export function AutomationsViewProvider({ children }: { children: ReactNode }) {
   )
 
   const value = useMemo<AutomationsViewContextValue>(
-    () => ({ automations, unseenFailures, refetch }),
-    [automations, unseenFailures, refetch]
+    () => ({ automations, unseenFailures, refetch, loaded }),
+    [automations, unseenFailures, refetch, loaded]
   )
 
   return (

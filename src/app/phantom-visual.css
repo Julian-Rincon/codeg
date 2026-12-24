@@ -81,3 +81,11 @@
   border-color: var(--hairline);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 5. Movimiento reducido ---------- */
+@media (prefers-reduced-motion: reduce) {
+  [data-phantom-captains] .animate-pulse,
+  .phantom-status-card .animate-pulse {
+    animation: none;
+  }
+}

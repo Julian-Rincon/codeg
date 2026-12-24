@@ -9,6 +9,7 @@
 
 import { LayoutList, Plus } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { useEffect, useState } from "react"
 
 import { BotAvatar } from "@/components/personal-agent/bot-avatar"
 import { viewOf } from "@/components/personal-agent/roster-order"
@@ -26,8 +27,11 @@ import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { RosterEntry } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { useRoster } from "@/stores/personal-agent-roster-store"
+import { reloadRoster, useRoster } from "@/stores/personal-agent-roster-store"
 import { usePersonalAgentUi } from "@/stores/personal-agent-ui-store"
+
+/** Cuánto se espera la lista antes de decir que no llegó. */
+const ROSTER_WAIT_MS = 10_000
 
 const HEAD_BUTTON = cn(
   "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none",
@@ -55,6 +59,16 @@ export function PhantomCaptainGrid({ onShowList }: { onShowList: () => void }) {
   const personaText = usePersonaText()
   const dialogs = useSidebarRosterDialogs()
   useRosterUpkeep(snapshot != null && snapshot.status.engine !== "here")
+
+  // La lectura que falla no avisa (el store la traga): pasado un rato sin
+  // lista, se dice y se ofrece reintentar en vez de un esqueleto eterno.
+  const [late, setLate] = useState(false)
+  const loaded = entries != null
+  useEffect(() => {
+    if (loaded) return
+    const id = window.setTimeout(() => setLate(true), ROSTER_WAIT_MS)
+    return () => window.clearTimeout(id)
+  }, [loaded])
 
   const shown = (entries ?? []).filter((e) => showHidden || !e.roster.hidden)
   const currentId =
@@ -93,7 +107,21 @@ export function PhantomCaptainGrid({ onShowList }: { onShowList: () => void }) {
           iconClassName="size-3.5"
         />
       </div>
-      {entries == null ? (
+      {entries == null && late ? (
+        <p
+          className="px-1.5 py-3 text-[0.75rem] text-muted-foreground"
+          role="status"
+        >
+          {t("loadError")}{" "}
+          <button
+            type="button"
+            onClick={reloadRoster}
+            className="rounded-sm underline outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("retry")}
+          </button>
+        </p>
+      ) : entries == null ? (
         <div className="grid grid-cols-4 gap-1 pt-1" aria-busy="true">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-[4.75rem] rounded-lg" />
