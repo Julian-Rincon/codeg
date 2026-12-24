@@ -338,7 +338,7 @@ function PropertyCell({
 }) {
   return (
     <div className="group/prop flex min-w-0 flex-col-reverse px-2 text-center">
-      <dt className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
+      <dt className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
         {label}
       </dt>
       <dd className="flex h-6 min-w-0 items-center justify-center gap-1 text-[0.9375rem] font-semibold text-foreground">

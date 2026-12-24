@@ -35,6 +35,7 @@ export function StatusBar() {
         ref={watchStatusBarFit}
         className={cn(
           STATUS_BAR_ROOT,
+          "phantom-status-bar",
           "h-8 shrink-0 border-t border-border ws-chrome-border ws-surface-muted px-3 flex items-center justify-between text-xs text-muted-foreground"
         )}
       >
@@ -70,6 +71,7 @@ export function StatusBar() {
       ref={watchStatusBarFit}
       className={cn(
         STATUS_BAR_ROOT,
+        "phantom-status-bar",
         "h-8 shrink-0 ps-[calc(0.5rem+var(--island-gap))] pe-4 flex items-center justify-between text-xs text-muted-foreground"
       )}
     >

@@ -44,3 +44,40 @@
 .phantom-status-card:empty {
   display: none;
 }
+
+/* ---------- 4. Conversación, compositor y barra de estado ---------- */
+/* El trabajo plegado es una línea de texto, no una píldora rellena: el fondo
+   aparece solo al apuntar. Con imagen de fondo se queda como estaba. */
+:root:is([data-theme="phantom"], [data-theme="nexus"]):not(
+    [data-workspace-bg="on"]
+  )
+  .activity-capsule {
+  --activity-capsule: transparent;
+  margin-inline-start: -0.5rem;
+  padding-inline: 0.5rem;
+}
+:root:is([data-theme="phantom"], [data-theme="nexus"])
+  .activity-capsule
+  .activity-mono {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+/* El compositor: una superficie apenas levantada, borde del tema en reposo y
+   el acento solo con el foco. */
+:root:is([data-theme="phantom"], [data-theme="nexus"]):not(
+    [data-workspace-bg="on"]
+  )
+  .codeg-composer-chrome {
+  background: color-mix(in oklab, var(--foreground) 3%, var(--background));
+  border-color: var(--border);
+}
+:root:is([data-theme="phantom"], [data-theme="nexus"]):not(
+    [data-workspace-bg="on"]
+  )
+  .codeg-composer-chrome:focus-within {
+  border-color: var(--ring);
+}
+:root:is([data-theme="phantom"], [data-theme="nexus"]) .phantom-status-bar {
+  border-color: var(--hairline);
+  font-variant-numeric: tabular-nums;
+}
