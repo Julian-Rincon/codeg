@@ -838,14 +838,6 @@ mod tests {
         assert_eq!(sh_single_quote("trailing'"), "'trailing'\\'''");
     }
 
-    // `std::env::set_current_dir` and `std::env::set_var` are both
-    // process-global; parallel tests that either mutate or read them must
-    // serialize via this mutex to avoid flakes (e.g. `current_dir()` /
-    // `var()` returning whatever the racing test happened to set).
-    // `lock().unwrap_or_else(PoisonError::into_inner)` keeps a panic in
-    // one test from poisoning every later case.
-    static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn test_absolutize_already_absolute() {
         let abs = std::env::current_dir().expect("cwd");
@@ -854,7 +846,6 @@ mod tests {
 
     #[test]
     fn test_absolutize_relative_joins_cwd() {
-        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let cwd = std::env::current_dir().expect("cwd");
         let rel = std::path::PathBuf::from("relative/path");
         assert_eq!(absolutize(&rel), cwd.join("relative/path"));
@@ -867,14 +858,19 @@ mod tests {
         // a script that git couldn't find when invoked from the user's
         // repo working dir. The script must always reference an absolute
         // path so it resolves identically regardless of git's CWD.
-        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let unique = format!("codeg-rel-test-{}", uuid::Uuid::new_v4());
         let tmp_root = std::env::temp_dir().join(&unique);
         std::fs::create_dir_all(&tmp_root).expect("create tmp root");
-        let prev_cwd = std::env::current_dir().expect("cwd");
-        std::env::set_current_dir(&tmp_root).expect("chdir");
 
-        let rel = std::path::PathBuf::from("data");
+        // Relative to the directory the tests run in: changing that one would
+        // change it for every test running beside this one, and a shell they
+        // start in a directory since removed complains on its stderr.
+        let cwd = std::env::current_dir().expect("cwd");
+        let up: std::path::PathBuf = cwd.ancestors().skip(1).map(|_| "..").collect();
+        let rel = up
+            .join(tmp_root.strip_prefix("/").expect("absolute temp dir"))
+            .join("data");
+        assert!(rel.is_relative());
         std::fs::create_dir_all(&rel).expect("create rel dir");
         let binary = std::path::PathBuf::from("./codeg-server");
 
@@ -892,7 +888,7 @@ mod tests {
         // in the script must start with `/` so git resolves it the same
         // regardless of which repo it's invoked from.
         assert!(
-            !content.contains("'data'"),
+            !content.contains("'../"),
             "relative data-dir leaked into script:\n{content}"
         );
         assert!(
@@ -910,7 +906,6 @@ mod tests {
             "binary is not embedded as an absolute path:\n{content}"
         );
 
-        std::env::set_current_dir(&prev_cwd).expect("restore cwd");
         let _ = std::fs::remove_dir_all(&tmp_root);
     }
 
@@ -984,8 +979,6 @@ mod tests {
     #[cfg(all(unix, not(feature = "tauri-runtime")))]
     #[test]
     fn test_credential_helper_e2e_server_mode() {
-        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-
         let data_dir =
             std::env::temp_dir().join(format!("codeg-helper-e2e-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&data_dir).expect("create data dir");
@@ -997,11 +990,11 @@ mod tests {
         // Override CODEG_DATA_DIR for the duration of this test — server-mode
         // `keyring_store` resolves `tokens.json` from this var.
         //
-        // Through `temp_env`, NOT a bare `set_var` + manual restore. `STATE_LOCK`
-        // is private to this module, so it serializes this test against its two
-        // neighbours here and against nothing else; `forge::auth`'s
+        // Through `temp_env`, NOT a bare `set_var` + manual restore under a lock
+        // of this module's own: `forge::auth`'s
         // `resolution_prefers_pinned_id_then_default_and_redacts_debug` guards the
-        // same variable with `temp_env::async_with_vars` and never learns of it.
+        // same variable with `temp_env::async_with_vars` and would never learn of
+        // such a lock.
         // `keyring_store::tokens_file_path` re-reads the variable on every call
         // and caches nothing, so with two locks that don't know about each other,
         // one test's `set_token` writes under this data dir while the other's
@@ -1009,9 +1002,6 @@ mod tests {
         // …` on whichever side loses. Both `temp_env` entry points take the one
         // `SERIAL_TEST` mutex, so routing through it is what actually makes the
         // two mutually exclusive.
-        //
-        // Order is always STATE_LOCK then SERIAL_TEST: nothing holding
-        // SERIAL_TEST can reach STATE_LOCK, so the pair can't invert.
         temp_env::with_vars([("CODEG_DATA_DIR", Some(&data_dir))], || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

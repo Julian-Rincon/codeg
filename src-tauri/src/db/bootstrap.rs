@@ -42,5 +42,7 @@ pub async fn init_database(
     // tables they belong in, before anything reads them. What cannot be
     // kept is dropped, never taken from the backup.
     finish_restored_access(app_data_dir)?;
+    // Phantom: el dictado de Codeg nace apagado (la voz propia manda).
+    crate::phantom::voz::dictado_apagado_por_defecto(&database.conn).await;
     Ok(database)
 }

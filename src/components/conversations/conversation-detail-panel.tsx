@@ -159,10 +159,18 @@ import {
   useConversationRuntimeActions,
   useConversationRuntimeStore,
   userTurnExtensionFieldsOf,
+  userTurnText,
 } from "@/stores/conversation-runtime-store"
 import { useShallow } from "zustand/react/shallow"
 import { useConversationDetail } from "@/hooks/use-conversation-detail"
 import { useOutOfTurnContentNotice } from "@/hooks/use-out-of-turn-content-notice"
+import { useUnrecordedEdits } from "@/hooks/use-unrecorded-edits"
+import {
+  forgetSentEdit,
+  noteSentText,
+  rememberSentEdit,
+  type SentEdit,
+} from "@/lib/sent-edits"
 import {
   buildSteerPayload,
   extractUserImagesFromDraft,
@@ -1232,6 +1240,12 @@ export const ConversationTabView = memo(function ConversationTabView({
     setResendsPending((count) => Math.max(0, count + (pending ? 1 : -1)))
   }, [])
 
+  // The next message to go out is open for editing: it waits, and the ones
+  // behind it with it, until the edit is saved or cancelled. Sent as it was, it
+  // would go out a second time with the correction.
+  const queueHeadInEdit =
+    mqEditingItemId !== null && msgQueue[0]?.id === mqEditingItemId
+
   // Flush queued messages whenever the agent is idle. This is the queue's send
   // engine, covering BOTH:
   //   - the normal case: a message queued while the agent was prompting, sent
@@ -1260,6 +1274,7 @@ export const ConversationTabView = memo(function ConversationTabView({
     if (queueSteerInFlight) return
     if (resendsPending > 0) return
     if (editInFlight) return
+    if (queueHeadInEdit) return
     if (msgQueue.length === 0) return
     // setTimeout (not microtask) so a COMPLETE_TURN commit settles first AND so
     // a just-bounced retry waits out the backoff window before re-sending.
@@ -1295,6 +1310,7 @@ export const ConversationTabView = memo(function ConversationTabView({
     resendsPending,
     queueSteerInFlight,
     editInFlight,
+    queueHeadInEdit,
   ])
 
   // Mirror the connection's liveMessage into the runtime session OUTSIDE React.
@@ -1310,8 +1326,11 @@ export const ConversationTabView = memo(function ConversationTabView({
   // is owned by COMPLETE_TURN (nulls liveMessage); unmount clearing by
   // releaseRuntimeSession. `tabId` is the connection contextKey.
   useEffect(() => {
-    return acpActions.registerLiveMessageSink(tabId, (liveMessage, isLive) =>
-      setLiveMessage(effectiveConversationId, liveMessage, isLive)
+    return acpActions.registerLiveMessageSink(
+      tabId,
+      (liveMessage, isLive) =>
+        setLiveMessage(effectiveConversationId, liveMessage, isLive),
+      effectiveConversationId
     )
   }, [acpActions, tabId, effectiveConversationId, setLiveMessage])
 
@@ -1374,19 +1393,17 @@ export const ConversationTabView = memo(function ConversationTabView({
           return
         }
         if (envelope.type === "prompt_rewritten") {
-          appendViewerUserTurn(
-            effectiveConversationId,
-            buildUserTurnFromMessageBlocks(
-              envelope.message_id,
-              displayCopyBlocks(envelope.display)
-            ),
-            {
-              rewrite: {
-                sendId: envelope.send_id,
-                extensions: envelope.extensions,
-              },
-            }
+          const turn = buildUserTurnFromMessageBlocks(
+            envelope.message_id,
+            displayCopyBlocks(envelope.display)
           )
+          noteSentText(envelope.message_id, userTurnText(turn))
+          appendViewerUserTurn(effectiveConversationId, turn, {
+            rewrite: {
+              sendId: envelope.send_id,
+              extensions: envelope.extensions,
+            },
+          })
           return
         }
         // A mid-turn message an extension rewrote, steered into the running
@@ -2154,9 +2171,11 @@ export const ConversationTabView = memo(function ConversationTabView({
         })
         return false
       }
-      const target = getTimelineTurns(effectiveConversationId)
-        .map((entry) => entry.turn)
-        .find((turn) => turn.id === turnId)
+      const timeline = getTimelineTurns(effectiveConversationId).map(
+        (entry) => entry.turn
+      )
+      const targetIndex = timeline.findIndex((turn) => turn.id === turnId)
+      const target = timeline[targetIndex]
       // The agent's own id for the message: the parser's, or the one the
       // post-turn reparse put on a message this session sent.
       const agentMessageId = target?.agent_message_id
@@ -2190,13 +2209,34 @@ export const ConversationTabView = memo(function ConversationTabView({
       } = { outcome: "sent", reason: "other" }
       editInFlightRef.current = true
       setEditInFlight(true)
+      const blocks: PromptInputBlock[] = [{ type: "text", text }, ...images]
+      // Kept until the agent has written the edited message down: once the
+      // session is cut, a stop before that leaves neither version in it (see
+      // `useUnrecordedEdits`). Dropped again below when nothing was sent.
+      const before = timeline
+        .slice(0, targetIndex)
+        .reverse()
+        .find((turn) => turn.role === "user")
+      rememberSentEdit({
+        id: clientMessageId,
+        conversationId: dbConvIdRef.current,
+        blocks,
+        replacedMessageId: agentMessageId,
+        anchor: before
+          ? {
+              agentMessageId: before.agent_message_id ?? null,
+              text: userTurnText(before),
+            }
+          : null,
+      })
+      let sent = false
       try {
         // One request: the backend cuts the agent's session back to just
         // before the message and admits the edited prompt in the same step,
         // under the prompt lock every other prompt, fork and rewind takes —
         // nothing can come between the cut and the edited message.
         const sending = handleSend(
-          { blocks: [{ type: "text", text }, ...images], displayText: text },
+          { blocks, displayText: text },
           selectedModeIdRef.current,
           {
             fromEdit: true,
@@ -2238,6 +2278,7 @@ export const ConversationTabView = memo(function ConversationTabView({
           return false
         }
         if (result.outcome === "failed") return false
+        sent = true
         // Sent: the agent's session is cut and the edited message is its turn.
         // Cut the view the same way, keeping the new prompt, and anchor the
         // new batch on what is left (the reparse that names its reply — "fork
@@ -2259,6 +2300,8 @@ export const ConversationTabView = memo(function ConversationTabView({
         setSendSignal((prev) => prev + 1)
         return true
       } finally {
+        // The editor still holds the text.
+        if (!sent) forgetSentEdit(clientMessageId)
         editInFlightRef.current = false
         setEditInFlight(false)
       }
@@ -2273,6 +2316,30 @@ export const ConversationTabView = memo(function ConversationTabView({
       t,
     ]
   )
+
+  // An edited message stopped before the agent wrote it down: the message it
+  // replaced is cut away and the agent never saw this one. Off the thread and
+  // back into the composer, where it can be sent again.
+  const handleUnrecordedEdit = useCallback(
+    (edit: SentEdit) => {
+      removeOptimisticTurn(effectiveConversationId, edit.id, {
+        alsoPromoted: true,
+      })
+      handBackToComposer(edit.blocks)
+      notify({
+        level: "warning",
+        key: `edit-message-unrecorded:${edit.id}`,
+        title: t("editMessageUnrecorded"),
+      })
+    },
+    [effectiveConversationId, handBackToComposer, removeOptimisticTurn, t]
+  )
+  useUnrecordedEdits({
+    conversationId: dbConversationId ?? null,
+    runtimeId: effectiveConversationId,
+    settled: connStatus === "connected" && !editInFlight,
+    onUnrecorded: handleUnrecordedEdit,
+  })
 
   /** Stop one AIR async task. Returns the adapter's verdict so the row can
    *  release its button; `false` (the adapter declined) is reported, because

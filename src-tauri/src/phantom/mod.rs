@@ -2,4 +2,5 @@
 
 pub mod checkpoints;
 pub mod micro;
+pub mod voz;
 pub mod worktrees;

@@ -67,6 +67,13 @@ revisar src-tauri/crates/codeg-acp/src/acp/connection.rs "usage_meter::record_li
 revisar src-tauri/crates/codeg-acp/src/acp/manager.rs "phantom_hooks::before_prompt(" 1
 revisar src-tauri/src/phantom/checkpoints/mod.rs "install_before_prompt(prompt_hook)" 1
 revisar src-tauri/src/db/bootstrap.rs "phantom::checkpoints::install_db(" 1
+# Voz (v0.60): el dictado de Codeg nace apagado y nunca graba a la vez que la voz en vivo
+existe src-tauri/src/phantom/voz.rs
+existe src/lib/voice/phantom-exclusive.ts
+revisar src-tauri/src/db/bootstrap.rs "phantom::voz::dictado_apagado_por_defecto(" 1
+revisar src/components/chat/message-input.tsx "holdLiveVoice()" 1
+revisar src/lib/voice/use-composer-voice.ts "isLiveVoiceOn()" 1
+revisar src-tauri/src/invoke_handler.rs "mod voice {" 1
 revisar src-tauri/src/lib.rs "model_limits::init(" 1
 revisar src-tauri/src/lib.rs "DbRouting::new(" 1
 revisar src-tauri/src/lib.rs "quota_resume::spawn_resume_loop(" 1
