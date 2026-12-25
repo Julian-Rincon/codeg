@@ -3160,41 +3160,38 @@ export function MessageInput({
                   // the mode, as many as leave the text its room, the mode
                   // dropped first — the agent's icon only while the box is
                   // written in (`chipIconOnly`).
-                  // NEXUS: en su inicio el modelo ya está decidido; el chip vuelve con
-                  // "usar otro agente" (o si el agente no puede correr).
-                  <span
-                    className={cn(
-                      "contents",
+                  <SessionSettingsPicker
+                    agentType={agentType ?? null}
+                    settings={sessionSettings}
+                    loadingLabel={
+                      showSelectorsLoading
+                        ? showConfigLoading
+                          ? t("loadingSettings")
+                          : t("loadingMode")
+                        : // Still connecting, so not yet known to have none.
+                          agentPicker && commandsLoading
+                          ? t("loadingSettings")
+                          : null
+                    }
+                    agentPicker={agentPicker}
+                    onChange={handleSessionSettingChange}
+                    // As writing in the box does: reconnects a session that
+                    // dropped, so its settings load instead of missing.
+                    onOpen={onFocus}
+                    fit
+                    brief={!open}
+                    textRef={open ? undefined : textCellRef}
+                    iconOnly={chipIconOnly}
+                    // NEXUS: en su inicio el modelo ya está decidido; el chip
+                    // vuelve con "usar otro agente" (o si el agente no puede
+                    // correr).
+                    slotClassName={cn(
+                      COMPOSER_CELL_GAP,
                       !agentPicker?.error &&
                         "[[data-nexus-command-center]:not([data-nexus-agents])~*_&]:hidden"
                     )}
-                  >
-                    <SessionSettingsPicker
-                      agentType={agentType ?? null}
-                      settings={sessionSettings}
-                      loadingLabel={
-                        showSelectorsLoading
-                          ? showConfigLoading
-                            ? t("loadingSettings")
-                            : t("loadingMode")
-                          : // Still connecting, so not yet known to have none.
-                            agentPicker && commandsLoading
-                            ? t("loadingSettings")
-                            : null
-                      }
-                      agentPicker={agentPicker}
-                      onChange={handleSessionSettingChange}
-                      // As writing in the box does: reconnects a session that
-                      // dropped, so its settings load instead of missing.
-                      onOpen={onFocus}
-                      fit
-                      brief={!open}
-                      textRef={open ? undefined : textCellRef}
-                      iconOnly={chipIconOnly}
-                      slotClassName={COMPOSER_CELL_GAP}
-                      slotStyle={{ gridArea: "capsule" }}
-                    />
-                  </span>
+                    slotStyle={{ gridArea: "capsule" }}
+                  />
                 )}
                 {voiceUp ? (
                   <div className="min-w-0" style={{ gridArea: "voice" }}>

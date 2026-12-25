@@ -3571,7 +3571,8 @@ describe("MessageInput voice input", () => {
   it("has the microphone in send's place while there is nothing to send", async () => {
     dictation.current = fakeVoice()
     const { parts } = await mount({ promptSuggestion: "Run the tests" })
-    const empty = ["editor", "plus", "ext", "capsule", "mic"]
+    // Phantom: la celda "send" sigue con su botón de voz en vivo.
+    const empty = ["editor", "plus", "ext", "capsule", "mic", "send"]
     // A suggested reply is not in the box yet.
     expect(screen.getByText("Run the tests")).toBeInTheDocument()
     expect(parts()).toEqual(empty)
