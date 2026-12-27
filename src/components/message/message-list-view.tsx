@@ -170,6 +170,7 @@ import {
 import { useStickToBottomContext } from "use-stick-to-bottom"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { MarkdownImageProvider } from "@/components/ai-elements/markdown-local-image"
+import { readAloud } from "@/lib/voice/read-aloud"
 import { VoiceIdentityProvider } from "@/lib/voice/voice-identity-context"
 
 interface MessageListViewProps {
@@ -1826,6 +1827,12 @@ export function MessageListView({
   const voiceIdentity = useMemo(
     () => ({ persona: agentType, conversationId }),
     [agentType, conversationId]
+  )
+  // Leaving the conversation must not keep reading in the background. Here and
+  // not in the listen button, which the virtual list unmounts on scroll.
+  useEffect(
+    () => () => readAloud.stopConversation(conversationId),
+    [conversationId]
   )
   // Pause runtime store subscriptions while this transcript is off screen
   // (inactive tab, covered workspace route, or minimized window) so background

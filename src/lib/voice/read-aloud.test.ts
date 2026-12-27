@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { createReadAloud, splitForSpeech } from "@/lib/voice/read-aloud"
+import {
+  createReadAloud,
+  readingKey,
+  splitForSpeech,
+} from "@/lib/voice/read-aloud"
 
 describe("splitForSpeech", () => {
   it("agrupa frases sin pasar el máximo y sin perder texto", () => {
@@ -133,5 +137,87 @@ describe("createReadAloud — una lectura a la vez", () => {
     void player.play("Uno.", { lang: "es" }, (s) => first.push(s))
     void player.play("Dos.", { lang: "es" }, () => {})
     expect(first).toEqual(["loading", "idle"])
+  })
+})
+
+describe("createReadAloud — lee hasta el final", () => {
+  const texts = (synth: { mock: { calls: unknown[][] } }) =>
+    synth.mock.calls.map((c) => (c[0] as { text: string }).text)
+
+  function playerWith(
+    synthesize: (req: { text: string }) => Promise<Blob>,
+    createAudio?: () => HTMLAudioElement
+  ) {
+    const { Audio, played } = fakeAudio()
+    let n = 0
+    const player = createReadAloud({
+      synthesize,
+      createAudio:
+        createAudio ?? (() => new Audio() as unknown as HTMLAudioElement),
+      createUrl: () => `blob:${n++}`,
+      revokeUrl: () => {},
+    })
+    return { player, played }
+  }
+
+  it("un trozo que falla dos veces se salta y sigue con el resto", async () => {
+    const synth = vi.fn(async (req: { text: string }) => {
+      if (req.text === "Dos.") throw new Error("boom")
+      return new Blob([req.text])
+    })
+    const { player, played } = playerWith(synth)
+    const states: string[] = []
+    await player.play("Uno. Dos. Tres.", { lang: "es", max: 5 }, (s) =>
+      states.push(s)
+    )
+    expect(texts(synth)).toEqual(["Uno.", "Dos.", "Dos.", "Tres."])
+    expect(played).toHaveLength(2)
+    expect(states[states.length - 1]).toBe("idle")
+  })
+
+  it("un audio que se queda pegado no detiene la lectura", async () => {
+    vi.useFakeTimers()
+    try {
+      const played: string[] = []
+      const { player } = playerWith(
+        async (req) => new Blob([req.text]),
+        () => {
+          const audio = {
+            src: "",
+            paused: false,
+            currentTime: 1,
+            onended: null as (() => void) | null,
+            play() {
+              played.push(audio.src)
+              if (played.length > 1) queueMicrotask(() => audio.onended?.())
+              return Promise.resolve()
+            },
+            pause() {},
+          }
+          return audio as unknown as HTMLAudioElement
+        }
+      )
+      const done = player.play("Uno. Dos.", { lang: "es", max: 5 })
+      await vi.advanceTimersByTimeAsync(12_000)
+      await done
+      expect(played).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("el estado se consulta por lectura y solo su conversación la detiene", async () => {
+    const { player } = playerWith(() => new Promise<Blob>(() => {}))
+    const seen = vi.fn()
+    const unsubscribe = player.subscribe(seen)
+    void player.play("Uno.", { lang: "es", conversationId: 7 })
+    expect(player.stateOf(readingKey("Uno.", 7))).toBe("loading")
+    expect(player.stateOf(readingKey("Otro.", 7))).toBe("idle")
+    // El botón se desmonta y otra conversación se cierra: sigue leyendo.
+    unsubscribe()
+    player.stopConversation(8)
+    expect(player.stateOf(readingKey("Uno.", 7))).toBe("loading")
+    player.stopConversation(7)
+    expect(player.stateOf(readingKey("Uno.", 7))).toBe("idle")
   })
 })

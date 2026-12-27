@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useSyncExternalStore } from "react"
 import { Loader2Icon, SquareIcon, Volume2Icon } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
 
@@ -9,7 +9,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { readAloud, type ReadAloudState } from "@/lib/voice/read-aloud"
+import { readAloud, readingKey } from "@/lib/voice/read-aloud"
 import { useVoiceIdentity } from "@/lib/voice/voice-identity-context"
 import { resolveTtsLang } from "@/lib/voice/voice-client"
 
@@ -24,27 +24,27 @@ export function ListenButton({
   const t = useTranslations("Folder.chat.messageList")
   const locale = useLocale()
   const { persona, conversationId } = useVoiceIdentity()
-  const [state, setState] = useState<ReadAloudState>("idle")
+  // Kept by the reader, not here: the list unmounts this button when its reply
+  // scrolls away, and the reading goes on. The message list stops it on leave.
+  const key = readingKey(text, conversationId)
+  const state = useSyncExternalStore(
+    readAloud.subscribe,
+    () => readAloud.stateOf(key),
+    () => "idle" as const
+  )
   const active = state === "loading" || state === "playing"
-
-  // Leaving the conversation must not keep reading in the background.
-  useEffect(() => () => readAloud.stop(), [])
 
   const onClick = () => {
     if (active) {
       readAloud.stop()
       return
     }
-    void readAloud.play(
-      text,
-      {
-        lang: resolveTtsLang(locale),
-        persona,
-        conversationId,
-        codeBlockNote: t("listenCodeBlock"),
-      },
-      setState
-    )
+    void readAloud.play(text, {
+      lang: resolveTtsLang(locale),
+      persona,
+      conversationId,
+      codeBlockNote: t("listenCodeBlock"),
+    })
   }
 
   const label = active
